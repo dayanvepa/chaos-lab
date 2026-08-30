@@ -1,4 +1,4 @@
-# ════════════════════════════════════════════════════════════════════════════
+# ════
 # OTel Collector — Pipeline completo de observabilidad
 #
 # Flujo de datos:
@@ -11,7 +11,7 @@
 #
 # Las métricas internas del Collector se exponen directamente en :8888.
 # Las métricas de las aplicaciones llegan al Collector mediante OTLP push.
-# ════════════════════════════════════════════════════════════════════════════
+# ════
 
 extensions:
   health_check:
@@ -24,7 +24,7 @@ extensions:
     endpoint: 0.0.0.0:55679
 
 receivers:
-  # ── OTLP: protocolo nativo de OpenTelemetry ───────────────────────────────
+  # ── OTLP: protocolo nativo de OpenTelemetry ────
   otlp:
     protocols:
       grpc:
@@ -36,7 +36,7 @@ receivers:
         cors:
           allowed_origins: ["*"]
 
-  # ── Hostmetrics: métricas del host donde se ejecuta el Collector ──────────
+  # ── Hostmetrics: métricas del host donde se ejecuta el Collector ────
   hostmetrics:
     collection_interval: 30s
     scrapers:
@@ -49,34 +49,41 @@ receivers:
       network:
 
 processors:
-  # ── memory_limiter: evita OOM bajo carga alta ──────────────────────────────
+  # ── memory_limiter: evita OOM bajo carga alta ────
   memory_limiter:
     check_interval: 0.5s
     limit_mib: 400
     spike_limit_mib: 100
 
-  # ── resource: atributos comunes para todas las señales ────────────────────
+  # ── resource: atributos comunes para todas las señales ────
+  # NOTA: en OTel Collector v0.103 el processor resource no expande
+  #       variables de entorno (${env:...}) de forma fiable. Se usan
+  #       valores literales sincronizados con chaos-lab-config.
   resource:
     attributes:
       - action: insert
         key: deployment.environment
-        value: ${env:ENVIRONMENT}
+        value: chaos-lab
 
       - action: insert
         key: cloud.region
-        value: ${env:CLOUD_REGION}
+        value: us-central1
+
+      - action: insert
+        key: cloud.provider
+        value: gcp
 
       - action: insert
         key: service.namespace
-        value: observability-lab
+        value: chaos-lab
 
-  # ── resourcedetection: detección de atributos del entorno GCP ──────────────
+  # ── resourcedetection: detección de atributos del entorno GCP ────
   resourcedetection:
     detectors: [env, gcp, system]
     timeout: 10s
     override: false
 
-  # ── filter: excluye health checks del pipeline de trazas ──────────────────
+  # ── filter: excluye health checks del pipeline de trazas ────
   filter/health:
     error_mode: ignore
     traces:
@@ -84,7 +91,7 @@ processors:
         - 'attributes["http.target"] == "/health"'
         - 'attributes["http.route"] == "/health"'
 
-  # ── attributes: elimina atributos de alta cardinalidad innecesarios ───────
+  # ── attributes: elimina atributos de alta cardinalidad innecesarios ────
   attributes/metrics:
     actions:
       - action: delete
@@ -108,13 +115,13 @@ processors:
   #         sampling_percentage: 10
 
 exporters:
-  # ── Jaeger: trazas distribuidas ────────────────────────────────────────────
+  # ── Jaeger: trazas distribuidas ────
   otlp/jaeger:
     endpoint: jaeger-svc:4317
     tls:
       insecure: true
 
-  # ── Prometheus: endpoint de scraping del Collector ────────────────────────
+  # ── Prometheus: endpoint de scraping del Collector ────
   prometheus:
     endpoint: 0.0.0.0:8889
     namespace: otelcol
@@ -123,13 +130,13 @@ exporters:
     resource_to_telemetry_conversion:
       enabled: true
 
-  # ── OTLP hacia Prometheus remoto — reservado ───────────────────────────────
+  # ── OTLP hacia Prometheus remoto — reservado ────
   # prometheusremotewrite:
   #   endpoint: "https://monitoring.googleapis.com/v1/projects/${GCP_PROJECT_ID}/location/global/prometheus/api/v1/write"
   #   auth:
   #     authenticator: googleauth
 
-  # ── Cloud Logging de GCP ───────────────────────────────────────────────────
+  # ── Cloud Logging de GCP ────
   googlecloud:
     project: ${env:GCP_PROJECT_ID}
     log:
@@ -139,7 +146,7 @@ exporters:
     trace:
       endpoint: cloudtrace.googleapis.com
 
-  # ── Debug local — diagnóstico controlado ──────────────────────────────────
+  # ── Debug local — diagnóstico controlado ────
   debug:
     verbosity: normal
 
@@ -147,7 +154,7 @@ service:
   extensions: [health_check, pprof, zpages]
 
   pipelines:
-    # ── Pipeline de TRAZAS ───────────────────────────────────────────────────
+    # ── Pipeline de TRAZAS ────
     traces:
       receivers: [otlp]
       processors:
@@ -160,7 +167,7 @@ service:
         - otlp/jaeger
         - debug
 
-    # ── Pipeline de MÉTRICAS ─────────────────────────────────────────────────
+    # ── Pipeline de MÉTRICAS ────
     metrics:
       receivers: [otlp, hostmetrics]
       processors:
@@ -173,7 +180,7 @@ service:
         - prometheus
         - debug
 
-    # ── Pipeline de LOGS ─────────────────────────────────────────────────────
+    # ── Pipeline de LOGS ────
     #
     # Este pipeline recibe únicamente logs enviados explícitamente por OTLP.
     # Los logs escritos a stdout por las aplicaciones son gestionados por el
@@ -187,7 +194,7 @@ service:
       exporters:
         - googlecloud
 
-  # ── Telemetría interna del Collector ──────────────────────────────────────
+  # ── Telemetría interna del Collector ────
   telemetry:
     logs:
       level: info

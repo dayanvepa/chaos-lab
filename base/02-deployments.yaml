@@ -32,6 +32,8 @@ spec:
               value: secret
             - name: POSTGRES_DB
               value: appdb
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
           ports:
             - containerPort: 5432
           volumeMounts:
@@ -123,6 +125,11 @@ spec:
                 configMapKeyRef:
                   name: chaos-lab-config
                   key: CLOUD_REGION
+            - name: CLOUD_PROVIDER
+              valueFrom:
+                configMapKeyRef:
+                  name: chaos-lab-config
+                  key: CLOUD_PROVIDER
             - name: GCP_PROJECT_ID
               valueFrom:
                 configMapKeyRef:

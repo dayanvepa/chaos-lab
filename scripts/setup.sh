@@ -105,12 +105,36 @@ build_and_push_images() {
 
   gcloud auth configure-docker "${ARTIFACT_REGISTRY}" --quiet
 
+  local target_platform="linux/amd64"
+  local image_tag="1.0.0"
+  local builder_name="chaos-lab-builder"
+
+  # Asegurar un builder docker-container que soporte multiplataforma
+  if ! docker buildx inspect "${builder_name}" >/dev/null 2>&1; then
+    log "Creando builder buildx '${builder_name}'..."
+    docker buildx create \
+      --name "${builder_name}" \
+      --driver docker-container \
+      --use \
+      --bootstrap
+  else
+    docker buildx use "${builder_name}"
+  fi
+
   for svc in service-a service-b data-service; do
     if [ -d "$svc" ]; then
-      log "Building ${svc}..."
-      docker build -t "${ARTIFACT_REGISTRY}/${svc}:1.0.0" "${svc}/"
-      docker push "${ARTIFACT_REGISTRY}/${svc}:1.0.0"
-      ok "${svc} publicado en Artifact Registry"
+      local image_ref="${ARTIFACT_REGISTRY}/${svc}:${image_tag}"
+      log "Building ${svc} para ${target_platform} -> ${image_ref}"
+
+      docker buildx build \
+        --platform "${target_platform}" \
+        --tag "${image_ref}" \
+        --push \
+        --provenance=false \
+        --sbom=false \
+        "${svc}/"
+
+      ok "${svc} publicado en Artifact Registry (${target_platform})"
     else
       warn "Directorio ${svc} no encontrado — asumiendo imagen ya existe en ${ARTIFACT_REGISTRY}"
     fi
@@ -130,6 +154,11 @@ deploy_otel_stack() {
   # ConfigMaps
   kubectl apply -f base/01-configmaps.yaml
   ok "ConfigMaps aplicados"
+
+  kubectl create configmap postgres-init \
+  --from-file=init-db.sql=scripts/init-db.sql \
+  -n "${NAMESPACE}" \
+  --dry-run=client -o yaml | kubectl apply -f -
 
   # Deployments
   kubectl apply -f base/02-deployments.yaml

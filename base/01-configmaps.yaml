@@ -85,6 +85,7 @@ data:
           insecure: true
 
     service:
+      extensions: [health_check, zpages]
       pipelines:
         traces:
           receivers: [otlp]
