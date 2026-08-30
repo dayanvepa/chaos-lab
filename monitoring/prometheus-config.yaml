@@ -16,21 +16,17 @@ data:
       - /etc/prometheus/rules.yaml
 
     scrape_configs:
-      # OTel Collector — métricas de los microservicios
       - job_name: otel-collector
         static_configs:
           - targets: ["otel-collector-svc:8889"]
 
-      # Métricas internas del Collector
       - job_name: otel-collector-internal
         static_configs:
           - targets: ["otel-collector-svc:8888"]
 
-      # Chaos Mesh metrics
-      # Pendiente confirmar nombre exacto del Service tras instalar el chart de Helm
       - job_name: chaos-mesh-controller
         static_configs:
-          - targets: ["chaos-controller-manager-metrics.chaos-mesh:10080"]
+          - targets: ["chaos-mesh-controller-manager.chaos-mesh.svc.cluster.local:10080"]
 
   rules.yaml: |
     groups:
@@ -40,40 +36,56 @@ data:
           - record: job:error_rate:baseline_1h
             expr: |
               avg_over_time(
-                (rate(otelcol_http_requests_total{status=~"5.."}[5m])
-                 / rate(otelcol_http_requests_total[5m]))[1h:5m]
+                (rate(otelcol_service_b_http_requests_total{status=~"5.."}[5m])
+                 / rate(otelcol_service_b_http_requests_total[5m]))[1h:5m]
               )
 
           - record: job:latency_p99:current
             expr: |
               histogram_quantile(0.99,
-                rate(otelcol_http_request_duration_seconds_bucket[5m])
+                rate(otelcol_service_b_http_request_duration_seconds_bucket[5m])
               )
 
           - alert: AIOpsCorrelatedAnomaly
             expr: |
               (
-                rate(otelcol_http_requests_total{status=~"5.."}[5m])
-                / rate(otelcol_http_requests_total[5m])
-              ) > (job:error_rate:baseline_1h * 3)
-              AND
-              job:latency_p99:current > 0.25
+                sum(rate(otelcol_service_b_http_requests_total{
+                  exported_job="chaos-lab/service-b",
+                  status=~"5.."
+                }[5m]))
+                /
+                sum(rate(otelcol_service_b_http_requests_total{
+                  exported_job="chaos-lab/service-b"
+                }[5m]))
+              ) > 0.01
+              and
+              histogram_quantile(
+                0.99,
+                sum by (le) (
+                  rate(otelcol_service_b_http_request_duration_seconds_bucket{
+                    exported_job="chaos-lab/service-b"
+                  }[5m])
+                )
+              ) > 0.25
             for: 1m
             labels:
               severity: critical
             annotations:
-              summary: "Anomalía correlacionada — Chaos experiment activo"
-              description: "Error rate y latencia p99 anómalos simultáneamente"
+              summary: "Anomalía correlacionada en service-b"
+              description: "service-b presenta errores 5xx y latencia p99 superior a 250 ms"
 
-          # TODO: Verificar la label real que identifica al servicio (probablemente
-          # "service_name") consultando el endpoint /metrics del Collector tras
-          # activar resource_to_telemetry_conversion.enabled=true. La label
-          # 'job="service-b"' NO existe: todas las métricas llegan con
-          # job="otel-collector" porque provienen de un único scrape_config.
           - alert: ChaosLatencyDetected
             expr: |
-              histogram_quantile(0.99,
-                rate(otelcol_http_request_duration_seconds_bucket{job="service-b"}[2m])
+              histogram_quantile(
+                0.99,
+                sum by (le, exported_job) (
+                  rate(
+                    otelcol_service_b_http_request_duration_seconds_bucket{
+                      exported_job="chaos-lab/service-b",
+                      endpoint="/inventory/{product_id}"
+                    }[2m]
+                  )
+                )
               ) > 0.25
             for: 30s
             labels:
@@ -81,12 +93,13 @@ data:
               experiment: chaos-mesh-network-latency
             annotations:
               summary: "Latencia anómala en service-b — Chaos Mesh activo"
+              description: "La latencia p99 de service-b supera 250 ms"
 
           - alert: HighBurnRate_PAGE
             expr: |
               (
-                rate(otelcol_http_requests_total{status=~"5.."}[1h])
-                / rate(otelcol_http_requests_total[1h])
+                rate(otelcol_service_b_http_requests_total{status=~"5.."}[1h])
+                / rate(otelcol_service_b_http_requests_total[1h])
               ) / 0.005 > 14.4
             for: 0m
             labels:

@@ -8,9 +8,10 @@ import logging
 import os
 import time
 import random
+from urllib import request
 import psycopg2
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from pythonjsonlogger import jsonlogger
 from contextlib import asynccontextmanager
 
@@ -77,6 +78,24 @@ cache_hits = meter.create_counter(
     unit="1",
 )
 
+
+
+service_b_http_request_duration = meter.create_histogram(
+    "service_b_http_request_duration_seconds",
+    description="Distribución de latencia de requests HTTP de service-b",
+    unit="s",
+    explicit_bucket_boundaries_advisory=[
+        0.005, 0.010, 0.025, 0.050, 0.075,
+        0.1,   0.25,  0.5,   0.75,  1.0,
+        2.5,   5.0,   7.5,   10.0,
+    ],
+)
+
+service_b_http_requests = meter.create_counter(
+    "service_b_http_requests_total",
+    description="Total HTTP requests recibidos por service-b",
+)
+
 # ── Logging estructurado con trace_id ─────────────────────────────────────────
 class OtelJsonFormatter(jsonlogger.JsonFormatter):
     def add_fields(self, log_record, record, message_dict):
@@ -97,7 +116,10 @@ logger = logging.getLogger("service-b")
 # ── Auto-instrumentación ──────────────────────────────────────────────────────
 # FastAPIInstrumentor: extrae automáticamente el header traceparent
 # y continúa el trace iniciado por service-a — sin ninguna línea extra de código.
-FastAPIInstrumentor().instrument(tracer_provider=tracer_provider)
+FastAPIInstrumentor().instrument(
+    tracer_provider=tracer_provider,
+    meter_provider=meter_provider,
+)
 Psycopg2Instrumentor().instrument(tracer_provider=tracer_provider)
 
 # ── Cache en memoria (simulación) ─────────────────────────────────────────────
@@ -123,6 +145,40 @@ app = FastAPI(
 )
 
 
+@app.middleware("http")
+async def http_metrics_middleware(request: Request, call_next):
+    start = time.perf_counter()
+    response = None
+
+    try:
+        response = await call_next(request)
+        return response
+    finally:
+        duration_seconds = time.perf_counter() - start
+
+        route = request.scope.get("route")
+        endpoint = route.path if route and hasattr(route, "path") else request.url.path
+        method = request.method
+        status = str(response.status_code) if response else "500"
+
+        service_b_http_requests.add(
+            1,
+            {
+                "endpoint": endpoint,
+                "method": method,
+                "status": status,
+            },
+        )
+
+        service_b_http_request_duration.record(
+            duration_seconds,
+            {
+                "endpoint": endpoint,
+                "method": method,
+                "status": str(status),
+            },
+        )
+
 @app.get("/health")
 async def health():
     return {"status": "ok", "service": "service-b"}
@@ -140,6 +196,8 @@ async def get_inventory(product_id: str):
 
     # ── Verificar cache en memoria ────────────────────────────────────────────
     if product_id in _inventory_cache:
+        # Simular latencia de cache (p50=100ms, p99=500ms)
+        time.sleep(random.uniform(0.1, 0.5))
         with tracer.start_as_current_span(
             "inventory.cache.hit",
             attributes={"cache.type": "in-memory", "product.id": product_id}
@@ -164,7 +222,7 @@ async def get_inventory(product_id: str):
             cur = conn.cursor()
 
             # Simular latencia variable de DB (p50=10ms, p99=150ms)
-            time.sleep(random.uniform(0.01, 0.15))
+            time.sleep(random.uniform(0.1, 0.3))
 
             cur.execute(
                 "SELECT product_id, available, warehouse, last_updated "
