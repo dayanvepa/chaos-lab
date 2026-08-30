@@ -80,20 +80,20 @@ data:
                 0.99,
                 sum by (le, exported_job) (
                   rate(
-                    otelcol_service_b_http_request_duration_seconds_bucket{
-                      exported_job="chaos-lab/service-b",
-                      endpoint="/inventory/{product_id}"
+                    otelcol_service_a_http_request_duration_seconds_bucket{
+                      exported_job="chaos-lab/service-a",
+                      endpoint="/order"
                     }[2m]
                   )
                 )
               ) > 0.25
-            for: 30s
+            for: 1m
             labels:
               severity: warning
               experiment: chaos-mesh-network-latency
             annotations:
-              summary: "Latencia anómala en service-b — Chaos Mesh activo"
-              description: "La latencia p99 de service-b supera 250 ms"
+              summary: "Latencia anómala en service-a → service-b — Chaos Mesh activo"
+              description: "La latencia p99 del endpoint /order de service-a supera 250 ms"
 
           - alert: HighBurnRate_PAGE
             expr: |

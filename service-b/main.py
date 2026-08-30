@@ -196,8 +196,6 @@ async def get_inventory(product_id: str):
 
     # ── Verificar cache en memoria ────────────────────────────────────────────
     if product_id in _inventory_cache:
-        # Simular latencia de cache (p50=100ms, p99=500ms)
-        time.sleep(random.uniform(0.1, 0.5))
         with tracer.start_as_current_span(
             "inventory.cache.hit",
             attributes={"cache.type": "in-memory", "product.id": product_id}
@@ -222,7 +220,7 @@ async def get_inventory(product_id: str):
             cur = conn.cursor()
 
             # Simular latencia variable de DB (p50=10ms, p99=150ms)
-            time.sleep(random.uniform(0.1, 0.3))
+            time.sleep(random.uniform(0.01, 0.15))
 
             cur.execute(
                 "SELECT product_id, available, warehouse, last_updated "
@@ -289,7 +287,7 @@ async def reserve_inventory(product_id: str, quantity: int = 1):
 
         # Simular validación de negocio
         with tracer.start_as_current_span("inventory.validate.stock") as val_span:
-            time.sleep(random.uniform(0.005, 0.02))
+            time.sleep(random.uniform(0.01, 0.09))
             available = random.randint(0, 100)
             val_span.set_attribute("stock.available", available)
 
