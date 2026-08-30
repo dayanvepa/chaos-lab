@@ -1,0 +1,139 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-collector-config
+  namespace: chaos-lab
+data:
+  collector-config.yaml: |
+    extensions:
+      health_check:
+        endpoint: 0.0.0.0:13133
+      pprof:
+        endpoint: 0.0.0.0:1777
+      zpages:
+        endpoint: 0.0.0.0:55679
+
+    receivers:
+      otlp:
+        protocols:
+          grpc:
+            endpoint: 0.0.0.0:4317
+            max_recv_msg_size_mib: 32
+          http:
+            endpoint: 0.0.0.0:4318
+            cors:
+              allowed_origins: ["*"]
+
+      hostmetrics:
+        collection_interval: 30s
+        scrapers:
+          cpu:
+            metrics:
+              system.cpu.utilization:
+                enabled: true
+          memory:
+          disk:
+          network:
+
+    processors:
+      memory_limiter:
+        check_interval: 0.5s
+        limit_mib: 400
+        spike_limit_mib: 100
+
+      resource:
+        attributes:
+          - action: insert
+            key: deployment.environment
+            value: local
+          - action: insert
+            key: cloud.region
+            value: local
+          - action: insert
+            key: cloud.provider
+            value: local
+          - action: insert
+            key: service.namespace
+            value: chaos-lab
+
+      resourcedetection:
+        detectors: [env, system]
+        timeout: 10s
+        override: false
+
+      filter/health:
+        error_mode: ignore
+        traces:
+          span:
+            - 'attributes["http.target"] == "/health"'
+            - 'attributes["http.route"] == "/health"'
+
+      attributes/metrics:
+        actions:
+          - action: delete
+            key: http.flavor
+
+      batch:
+        timeout: 1s
+        send_batch_size: 1024
+
+    exporters:
+      otlp/jaeger:
+        endpoint: jaeger-svc:4317
+        tls:
+          insecure: true
+
+      prometheus:
+        endpoint: 0.0.0.0:8889
+        namespace: otelcol
+        send_timestamps: true
+        metric_expiration: 3m
+        resource_to_telemetry_conversion:
+          enabled: true
+
+      debug:
+        verbosity: normal
+
+    service:
+      extensions: [health_check, pprof, zpages]
+
+      pipelines:
+        traces:
+          receivers: [otlp]
+          processors:
+            - memory_limiter
+            - resource
+            - resourcedetection
+            - filter/health
+            - batch
+          exporters:
+            - otlp/jaeger
+            - debug
+
+        metrics:
+          receivers: [otlp, hostmetrics]
+          processors:
+            - memory_limiter
+            - resource
+            - resourcedetection
+            - attributes/metrics
+            - batch
+          exporters:
+            - prometheus
+            - debug
+
+        logs:
+          receivers: [otlp]
+          processors:
+            - memory_limiter
+            - resource
+            - batch
+          exporters:
+            - debug
+
+      telemetry:
+        logs:
+          level: info
+        metrics:
+          address: 0.0.0.0:8888
+          level: detailed

@@ -1,40 +1,10 @@
-# ════════════════════════════════════════════════════════════════
+# ════
 # chaos-mesh/experiment-2-http-error.yaml
-#
 # Experimento 2: Emular 10% de error rate en data-service
-#
-# HTTPChaos de Chaos Mesh NO soporta "fallar el 10% de requests".
-# Solución: Schedule con duty cycle del 10% (30s chaos / 5min).
-# Cuando el chaos está activo, TODAS las requests a data-service fallan
-# con HTTP 500. El 90% del tiempo el servicio responde normalmente.
-#
-# Requisito: Chaos Mesh debe estar instalado con soporte HTTPChaos
-#   helm install chaos-mesh ... --set features.httpChaos.enabled=true
-# ════════════════════════════════════════════════════════════════
-
-# ── Experimento manual: 100% error rate durante 5 minutos ────────
-# Descomentar si necesitas un caos total manual.
-#
-# apiVersion: chaos-mesh.org/v1alpha1
-# kind: HTTPChaos
-# metadata:
-#   name: error-rate-data-service-manual
-#   namespace: chaos-lab
-# spec:
-#   mode: all
-#   selector:
-#     namespaces: [chaos-lab]
-#     labelSelectors:
-#       app: data-service
-#   target: Request
-#   port: 8002
-#   path: "*"
-#   abort: true
-#   status_code: 500
-#   duration: "5m"
+# ════
 
 ---
-# ── Schedule: 10% de error rate aproximado por tiempo ───────────
+# ── Schedule: 10% de error rate aproximado por tiempo ────
 apiVersion: chaos-mesh.org/v1alpha1
 kind: Schedule
 metadata:
@@ -46,12 +16,10 @@ metadata:
     objective: "Emular 10% de error rate aproximado"
     owner: "equipo-sre"
 spec:
-  # Cada 5 minutos se crea una instancia de HTTPChaos
   schedule: "*/5 * * * *"
-
   type: HTTPChaos
   historyLimit: 3
-  concurrencyPolicy: Forbid   # No solapar si la anterior no terminó
+  concurrencyPolicy: Forbid
 
   httpChaos:
     mode: all
@@ -60,24 +28,21 @@ spec:
       labelSelectors:
         app: data-service
 
-    # Interceptar peticiones ENTRANTES a data-service
-    target: Request
+    # Interceptar RESPUESTAS salientes de data-service
+    target: Response
     port: 8002
     path: "*"
 
-    # Abortar y retornar HTTP 500
-    abort: true
-    status_code: 500
+    # Reemplazar el código de respuesta por 500
+    replace:
+      code: 500
 
-    # Duración de cada pulso de chaos: 30s
-    # 30s / 300s = 10% del tiempo
     duration: "30s"
 
 ---
-# ════════════════════════════════════════════════════════════════
-# Alternativa: pod-failure en data-service
-# Simula un pod en estado no-saludable sin reiniciarlo
-# ════════════════════════════════════════════════════════════════
+# ════
+# PodChaos: pod-failure en data-service
+# ════
 
 apiVersion: chaos-mesh.org/v1alpha1
 kind: PodChaos
@@ -99,9 +64,9 @@ spec:
   duration: "2m"
 
 ---
-# ════════════════════════════════════════════════════════════════
+# ════
 # StressChaos: CPU stress en service-a
-# ════════════════════════════════════════════════════════════════
+# ════
 
 apiVersion: chaos-mesh.org/v1alpha1
 kind: StressChaos
@@ -129,9 +94,10 @@ spec:
   duration: "3m"
 
 ---
-# ════════════════════════════════════════════════════════════════
+# ════
 # Schedule: NetworkChaos programado en horario de oficina
-# ════════════════════════════════════════════════════════════════
+# Corrección: direction "to" no requiere target
+# ════
 
 apiVersion: chaos-mesh.org/v1alpha1
 kind: Schedule
@@ -155,5 +121,8 @@ spec:
     delay:
       latency: "150ms"
       correlation: "80"
-    direction: both
+    # "to" afecta tráfico entrante al selector (service-b)
+    # "from" afectaría tráfico saliente del selector
+    # "both" requiere un campo target con selector peer
+    direction: to
     duration: "5m"

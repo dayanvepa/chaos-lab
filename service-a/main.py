@@ -73,7 +73,12 @@ service_a_http_requests = meter.create_counter(
 service_a_http_request_duration = meter.create_histogram(
     "service_a_http_request_duration_seconds",
     description="Distribución de latencia de requests HTTP de service-a (p50/p95/p99)",
-    unit="s"
+    unit="s",
+    explicit_bucket_boundaries_advisory=[
+            0.005, 0.010, 0.025, 0.050, 0.075,
+            0.1,   0.25,  0.5,   0.75,  1.0,
+            2.5,   5.0,   7.5,   10.0,
+        ]
 )
 service_a_db_query_duration = meter.create_histogram(
     "service_a_db_query_duration_seconds",
