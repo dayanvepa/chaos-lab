@@ -78,11 +78,11 @@ data:
             expr: |
               histogram_quantile(
                 0.99,
-                sum by (le, exported_job) (
+                sum by (le) (
                   rate(
                     otelcol_service_a_http_request_duration_seconds_bucket{
                       exported_job="chaos-lab/service-a",
-                      endpoint="/order"
+                      endpoint="/order/{order_id}"
                     }[2m]
                   )
                 )
@@ -93,7 +93,7 @@ data:
               experiment: chaos-mesh-network-latency
             annotations:
               summary: "Latencia anómala en service-a → service-b — Chaos Mesh activo"
-              description: "La latencia p99 del endpoint /order de service-a supera 250 ms"
+              description: "La latencia p99 del endpoint /order/{order_id} de service-a supera 250 ms"
 
           - alert: HighBurnRate_PAGE
             expr: |

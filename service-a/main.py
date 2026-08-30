@@ -73,12 +73,7 @@ service_a_http_requests = meter.create_counter(
 service_a_http_request_duration = meter.create_histogram(
     "service_a_http_request_duration_seconds",
     description="Distribución de latencia de requests HTTP de service-a (p50/p95/p99)",
-    unit="s",
-    explicit_bucket_boundaries_advisory=[
-            0.005, 0.010, 0.025, 0.050, 0.075,
-            0.1,   0.25,  0.5,   0.75,  1.0,
-            2.5,   5.0,   7.5,   10.0,
-        ],
+    unit="s"
 )
 service_a_db_query_duration = meter.create_histogram(
     "service_a_db_query_duration_seconds",
@@ -198,135 +193,126 @@ async def get_order(order_id: str, request: Request):
     2. Llama a service-b para enriquecer con datos de inventario.
     3. Retorna la respuesta consolidada.
     """
-    start = time.time()
-    labels = {"endpoint": "/order", "method": "GET"}
-    service_a_active_requests.add(1, labels)
+    order_data = None
+    inventory = None
 
-    try:
-        # ── Custom span: lógica de negocio DB ────
-        with tracer.start_as_current_span(
-            "fetch.order.db",
-            kind=trace.SpanKind.CLIENT,
-            attributes={
-                "db.system":    "postgresql",
-                "db.operation": "SELECT",
-                "db.name":      "appdb",
-                "order.id":     order_id,
-            }
-        ) as db_span:
-            db_start = time.time()
-            conn = None
-            cur = None
-            try:
-                conn = get_db_connection()
-                cur = conn.cursor()
-                cur.execute(
-                    "SELECT id, product, quantity, status FROM orders WHERE id = %s",
-                    (order_id,)
-                )
-                row = cur.fetchone()
-
-                db_duration = time.time() - db_start
-                service_a_db_query_duration.record(
-                    db_duration,
-                    {"operation": "SELECT", "table": "orders"}
-                )
-
-                if not row:
-                    db_span.set_status(trace.StatusCode.ERROR, "Order not found")
-                    raise HTTPException(status_code=404, detail=f"Order {order_id} not found")
-
-                order_data = {
-                    "id":       row[0],
-                    "product":  row[1],
-                    "quantity": row[2],
-                    "status":   row[3],
-                }
-                db_span.set_attribute("order.status", order_data["status"])
-                logger.info(
-                    "Order fetched from DB",
-                    extra={"order_id": order_id, "status": order_data["status"]}
-                )
-
-            except HTTPException:
-                raise
-            except Exception as e:
-                db_span.record_exception(e)
-                db_span.set_status(trace.StatusCode.ERROR, str(e))
-                logger.error("DB query failed", extra={"error": str(e), "order_id": order_id})
-                raise HTTPException(status_code=500, detail="Database error")
-
-            finally:
-                if cur is not None:
-                    cur.close()
-                if conn is not None:
-                    conn.close()
-
-        # ── Llamada a service-b (propagación automática de trace context) ────
-        with tracer.start_as_current_span(
-            "call.service-b.inventory",
-            kind=trace.SpanKind.CLIENT,
-            attributes={
-                "http.method": "GET",
-                "peer.service": "service-b",
-                "order.product": order_data["product"],
-            }
-        ) as sb_span:
-            service_a_service_b_calls_total.add(1, {"status": "attempt"})
-            try:
-                headers = {}
-                inject(headers)
-                resp = await service_b_client.get(
-                    f"{SERVICE_B_URL}/inventory/{order_data['product']}",
-                    headers=headers,
-                )
-                resp.raise_for_status()
-                inventory = resp.json()
-
-                service_a_service_b_calls_total.add(1, {"status": "success"})
-                sb_span.set_attribute("http.status_code", resp.status_code)
-                sb_span.set_attribute(
-                    "inventory.available",
-                    inventory.get("available", 0)
-                )
-                logger.info(
-                    "Inventory fetched from service-b",
-                    extra={
-                        "product": order_data["product"],
-                        "available": inventory.get("available"),
-                    }
-                )
-                status_labels = {**labels, "status": "2xx"}
-
-            except httpx.HTTPStatusError as e:
-                service_a_service_b_calls_total.add(1, {"status": "error"})
-                sb_span.record_exception(e)
-                sb_span.set_status(trace.StatusCode.ERROR, str(e))
-                status_labels = {**labels, "status": f"{e.response.status_code // 100}xx"}
-                logger.error("service-b call failed", extra={"error": str(e)})
-                inventory = {"available": -1, "error": "service-b unavailable"}
-
-            except (httpx.ConnectError, httpx.TimeoutException) as e:
-                service_a_service_b_calls_total.add(1, {"status": "error"})
-                sb_span.record_exception(e)
-                sb_span.set_status(trace.StatusCode.ERROR, str(e))
-                status_labels = {**labels, "status": "5xx"}
-                logger.error("service-b unreachable", extra={"error": str(e)})
-                inventory = {"available": -1, "error": "service-b unreachable"}
-
-        total_duration = time.time() - start
-        service_a_http_requests.add(1, status_labels)
-        service_a_http_request_duration.record(total_duration, labels)
-
-        return {
-            "order":     order_data,
-            "inventory": inventory,
-            "trace_id":  format(trace.get_current_span().get_span_context().trace_id, "032x"),
+    # ── Custom span: lógica de negocio DB ────
+    with tracer.start_as_current_span(
+        "fetch.order.db",
+        kind=trace.SpanKind.CLIENT,
+        attributes={
+            "db.system":    "postgresql",
+            "db.operation": "SELECT",
+            "db.name":      "appdb",
+            "order.id":     order_id,
         }
+    ) as db_span:
+        db_start = time.perf_counter()
+        conn = None
+        cur = None
+        try:
+            conn = get_db_connection()
+            cur = conn.cursor()
+            cur.execute(
+                "SELECT id, product, quantity, status FROM orders WHERE id = %s",
+                (order_id,)
+            )
+            row = cur.fetchone()
 
-    finally:
-        service_a_active_requests.add(-1, labels)
+            db_duration = time.perf_counter() - db_start
+            service_a_db_query_duration.record(
+                db_duration,
+                {"operation": "SELECT", "table": "orders"}
+            )
 
+            if not row:
+                db_span.set_status(trace.StatusCode.ERROR, "Order not found")
+                raise HTTPException(status_code=404, detail=f"Order {order_id} not found")
+
+            order_data = {
+                "id":       row[0],
+                "product":  row[1],
+                "quantity": row[2],
+                "status":   row[3],
+            }
+            db_span.set_attribute("order.status", order_data["status"])
+            logger.info(
+                "Order fetched from DB",
+                extra={"order_id": order_id, "status": order_data["status"]}
+            )
+
+        except HTTPException:
+            raise
+        except Exception as e:
+            db_span.record_exception(e)
+            db_span.set_status(trace.StatusCode.ERROR, str(e))
+            logger.error("DB query failed", extra={"error": str(e), "order_id": order_id})
+            raise HTTPException(status_code=500, detail="Database error")
+        finally:
+            db_duration = time.perf_counter() - db_start
+            service_a_db_query_duration.record(
+                db_duration,
+                {"operation": "SELECT", "table": "orders"}
+            )
+            if cur is not None:
+                cur.close()
+            if conn is not None:
+                conn.close()
+
+    # ── Llamada a service-b (propagación automática de trace context) ────
+    with tracer.start_as_current_span(
+        "call.service-b.inventory",
+        kind=trace.SpanKind.CLIENT,
+        attributes={
+            "http.method": "GET",
+            "peer.service": "service-b",
+            "order.product": order_data["product"],
+        }
+    ) as sb_span:
+        service_a_service_b_calls_total.add(1, {"status": "attempt"})
+        try:
+            headers = {}
+            inject(headers)
+            resp = await service_b_client.get(
+                f"{SERVICE_B_URL}/inventory/{order_data['product']}",
+                headers=headers,
+            )
+            resp.raise_for_status()
+            inventory = resp.json()
+
+            service_a_service_b_calls_total.add(1, {"status": "success"})
+            sb_span.set_attribute("http.status_code", resp.status_code)
+            sb_span.set_attribute(
+                "inventory.available",
+                inventory.get("available", 0)
+            )
+            logger.info(
+                "Inventory fetched from service-b",
+                extra={
+                    "product": order_data["product"],
+                    "available": inventory.get("available"),
+                }
+            )
+
+        except httpx.HTTPStatusError as e:
+            service_a_service_b_calls_total.add(1, {"status": "error"})
+            sb_span.record_exception(e)
+            sb_span.set_status(trace.StatusCode.ERROR, str(e))
+            logger.error("service-b call failed", extra={"error": str(e)})
+            inventory = {"available": -1, "error": "service-b unavailable"}
+
+        except (httpx.ConnectError, httpx.TimeoutException) as e:
+            service_a_service_b_calls_total.add(1, {"status": "error"})
+            sb_span.record_exception(e)
+            sb_span.set_status(trace.StatusCode.ERROR, str(e))
+            logger.error("service-b unreachable", extra={"error": str(e)})
+            inventory = {"available": -1, "error": "service-b unreachable"}
+
+    return {
+        "order":     order_data,
+        "inventory": inventory,
+        "trace_id":  format(trace.get_current_span().get_span_context().trace_id, "032x"),
+    }
 
 @app.get("/metrics/health")
 async def metrics_health():
