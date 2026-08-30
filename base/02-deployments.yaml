@@ -1,10 +1,6 @@
 # ════════════════════════════════════════════════════════════════
 # 02-deployments.yaml
 # Todos los Deployments del laboratorio OTel en GKE
-#
-# Labels críticos para Chaos Mesh y LitmusChaos:
-#   app: <nombre>      ← selector para chaos experiments
-#   version: "1.0.0"   ← para canary y traffic splitting
 # ════════════════════════════════════════════════════════════════
 
 ---
@@ -13,7 +9,7 @@ apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: postgres
-  namespace: otel-lab
+  namespace: chaos-lab
 spec:
   serviceName: postgres-svc
   replicas: 1
@@ -24,7 +20,6 @@ spec:
     metadata:
       labels:
         app: postgres
-        # Label explícito para excluir de chaos experiments
         chaos.exclude: "true"
     spec:
       containers:
@@ -67,7 +62,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: postgres-svc
-  namespace: otel-lab
+  namespace: chaos-lab
 spec:
   selector:
     app: postgres
@@ -82,7 +77,7 @@ apiVersion: apps/v1
 kind: DaemonSet
 metadata:
   name: otel-collector
-  namespace: otel-lab
+  namespace: chaos-lab
   labels:
     app: otel-collector
     component: observability
@@ -94,7 +89,7 @@ spec:
     metadata:
       labels:
         app: otel-collector
-        chaos.exclude: "true"   # No inyectar chaos al Collector
+        chaos.exclude: "true"
       annotations:
         prometheus.io/scrape: "true"
         prometheus.io/port: "8888"
@@ -121,17 +116,17 @@ spec:
             - name: ENVIRONMENT
               valueFrom:
                 configMapKeyRef:
-                  name: otel-lab-config
+                  name: chaos-lab-config
                   key: ENVIRONMENT
             - name: CLOUD_REGION
               valueFrom:
                 configMapKeyRef:
-                  name: otel-lab-config
+                  name: chaos-lab-config
                   key: CLOUD_REGION
             - name: GCP_PROJECT_ID
               valueFrom:
                 configMapKeyRef:
-                  name: otel-lab-config
+                  name: chaos-lab-config
                   key: GCP_PROJECT_ID
             - name: CHAOS_EXPERIMENT_ACTIVE
               value: "false"
@@ -167,7 +162,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: otel-collector-svc
-  namespace: otel-lab
+  namespace: chaos-lab
   labels:
     app: otel-collector
 spec:
@@ -194,7 +189,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: service-a
-  namespace: otel-lab
+  namespace: chaos-lab
   labels:
     app: service-a
     version: "1.0.0"
@@ -208,26 +203,17 @@ spec:
       labels:
         app: service-a
         version: "1.0.0"
-        # Label para Chaos Mesh — target de experimentos
         chaos.target: "true"
-      annotations:
-        prometheus.io/scrape: "true"
-        prometheus.io/port: "9064"
     spec:
       containers:
         - name: service-a
-          image: gcr.io/cicdtraining-498421/service-a:1.0.0
+          image: us-central1-docker.pkg.dev/coastal-gantry-506317-k5/chaos-lab/service-a:1.0.0
           ports:
             - containerPort: 8000
               name: http
-            - containerPort: 9064
-              name: metrics
           envFrom:
             - configMapRef:
-                name: otel-lab-config
-          env:
-            - name: PROMETHEUS_PORT
-              value: "9064"
+                name: chaos-lab-config
           resources:
             requests:
               cpu: 100m
@@ -253,7 +239,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: service-a-svc
-  namespace: otel-lab
+  namespace: chaos-lab
 spec:
   selector:
     app: service-a
@@ -261,10 +247,7 @@ spec:
     - name: http
       port: 8000
       targetPort: 8000
-    - name: metrics
-      port: 9064
-      targetPort: 9064
-  type: LoadBalancer
+  type: ClusterIP
 
 ---
 # ── service-b ─────────────────────────────────────────────────────
@@ -272,7 +255,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: service-b
-  namespace: otel-lab
+  namespace: chaos-lab
   labels:
     app: service-b
     version: "1.0.0"
@@ -286,27 +269,20 @@ spec:
       labels:
         app: service-b
         version: "1.0.0"
-        chaos.target: "true"   # Target de experimento de latencia
-      annotations:
-        prometheus.io/scrape: "true"
-        prometheus.io/port: "9065"
+        chaos.target: "true"
     spec:
       containers:
         - name: service-b
-          image: gcr.io/cicdtraining-498421/service-b:1.0.0
+          image: us-central1-docker.pkg.dev/coastal-gantry-506317-k5/chaos-lab/service-b:1.0.0
           ports:
             - containerPort: 8001
               name: http
-            - containerPort: 9065
-              name: metrics
           envFrom:
             - configMapRef:
-                name: otel-lab-config
+                name: chaos-lab-config
           env:
-            - name: PROMETHEUS_PORT
-              value: "9065"
             - name: CHAOS_LATENCY_MS
-              value: "0"    # Chaos Mesh reemplaza esto con red real
+              value: "0"
             - name: CHAOS_ERROR_RATE
               value: "0"
           resources:
@@ -328,7 +304,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: service-b-svc
-  namespace: otel-lab
+  namespace: chaos-lab
 spec:
   selector:
     app: service-b
@@ -344,7 +320,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: data-service
-  namespace: otel-lab
+  namespace: chaos-lab
   labels:
     app: data-service
     version: "1.0.0"
@@ -358,25 +334,17 @@ spec:
       labels:
         app: data-service
         version: "1.0.0"
-        chaos.target: "true"   # Target de experimento de error rate
-      annotations:
-        prometheus.io/scrape: "true"
-        prometheus.io/port: "9066"
+        chaos.target: "true"
     spec:
       containers:
         - name: data-service
-          image: gcr.io/cicdtraining-498421/data-service:1.0.0
+          image: us-central1-docker.pkg.dev/coastal-gantry-506317-k5/chaos-lab/data-service:1.0.0
           ports:
             - containerPort: 8002
               name: http
-            - containerPort: 9066
-              name: metrics
           envFrom:
             - configMapRef:
-                name: otel-lab-config
-          env:
-            - name: PROMETHEUS_PORT
-              value: "9066"
+                name: chaos-lab-config
           resources:
             requests:
               cpu: 100m
@@ -396,7 +364,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: data-service-svc
-  namespace: otel-lab
+  namespace: chaos-lab
 spec:
   selector:
     app: data-service
@@ -412,7 +380,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: jaeger
-  namespace: otel-lab
+  namespace: chaos-lab
 spec:
   replicas: 1
   selector:
@@ -454,7 +422,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: jaeger-svc
-  namespace: otel-lab
+  namespace: chaos-lab
 spec:
   selector:
     app: jaeger
@@ -465,7 +433,7 @@ spec:
     - name: otlp-grpc
       port: 4317
       targetPort: 4317
-  type: LoadBalancer
+  type: ClusterIP
 
 ---
 # ── Prometheus ────────────────────────────────────────────────────
@@ -473,7 +441,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: prometheus
-  namespace: otel-lab
+  namespace: chaos-lab
 spec:
   replicas: 1
   selector:
@@ -514,7 +482,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: prometheus-svc
-  namespace: otel-lab
+  namespace: chaos-lab
 spec:
   selector:
     app: prometheus
@@ -529,7 +497,7 @@ apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
   name: service-a-hpa
-  namespace: otel-lab
+  namespace: chaos-lab
 spec:
   scaleTargetRef:
     apiVersion: apps/v1

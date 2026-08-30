@@ -1,154 +1,155 @@
 # ════════════════════════════════════════════════════════════════
 # chaos-mesh/experiment-2-http-error.yaml
 #
-# Experimento 2: Error rate 10% en data-service via HTTPChaos
-# Chaos Mesh intercepta las responses HTTP a nivel de proxy
-# sin modificar el código de la aplicación.
+# Experimento 2: Emular 10% de error rate en data-service
 #
-# Diferencia con el laboratorio Docker:
-#   Antes: if random.random() < 0.1: raise HTTPException(500)
-#          en el código de data-service/main.py
-#   Ahora: Chaos Mesh intercepta 10% de responses y retorna 500
-#          El código de data-service NO tiene ningún random() —
-#          el fault es completamente externo a la aplicación
+# HTTPChaos de Chaos Mesh NO soporta "fallar el 10% de requests".
+# Solución: Schedule con duty cycle del 10% (30s chaos / 5min).
+# Cuando el chaos está activo, TODAS las requests a data-service fallan
+# con HTTP 500. El 90% del tiempo el servicio responde normalmente.
 #
 # Requisito: Chaos Mesh debe estar instalado con soporte HTTPChaos
 #   helm install chaos-mesh ... --set features.httpChaos.enabled=true
 # ════════════════════════════════════════════════════════════════
 
+# ── Experimento manual: 100% error rate durante 5 minutos ────────
+# Descomentar si necesitas un caos total manual.
+#
+# apiVersion: chaos-mesh.org/v1alpha1
+# kind: HTTPChaos
+# metadata:
+#   name: error-rate-data-service-manual
+#   namespace: chaos-lab
+# spec:
+#   mode: all
+#   selector:
+#     namespaces: [chaos-lab]
+#     labelSelectors:
+#       app: data-service
+#   target: Request
+#   port: 8002
+#   path: "*"
+#   abort: true
+#   status_code: 500
+#   duration: "5m"
+
+---
+# ── Schedule: 10% de error rate aproximado por tiempo ───────────
 apiVersion: chaos-mesh.org/v1alpha1
-kind: HTTPChaos
+kind: Schedule
 metadata:
   name: error-rate-data-service-10pct
-  namespace: otel-lab
+  namespace: chaos-lab
   annotations:
-    experiment.chaos/type: "http-error"
-    experiment.chaos/target: "data-service"
-    experiment.chaos/objective: "MTTD < 2 minutos"
-    experiment.chaos/slo-impact: "error rate > 0.5% → SLO violado"
-    experiment.chaos/burn-rate-expected: "14.4x+ en ventana 1h"
+    description: "HTTPChaos 10% duty cycle: 30s de 500 cada 5 min"
+    target: "data-service"
+    objective: "Emular 10% de error rate aproximado"
+    owner: "equipo-sre"
 spec:
-  # ── Seleccionar pods de data-service ─────────────────────────
-  mode: all
-  selector:
-    namespaces:
-      - otel-lab
-    labelSelectors:
-      "app": "data-service"
+  # Cada 5 minutos se crea una instancia de HTTPChaos
+  schedule: "*/5 * * * *"
 
-  # ── Interceptar responses salientes ──────────────────────────
-  # target: Response = interceptar las respuestas que SALEN del pod
-  # port: el puerto en que escucha data-service
-  target: Response
-  port: 8002
-  path: "*"   # Afectar todos los paths
+  type: HTTPChaos
+  historyLimit: 3
+  concurrencyPolicy: Forbid   # No solapar si la anterior no terminó
 
-  # ── Tipo de fault: abortar (retornar 5xx) ────────────────────
-  # abort: true → Chaos Mesh retorna error 500 sin pasar por la app
-  abort: true
+  httpChaos:
+    mode: all
+    selector:
+      namespaces: [chaos-lab]
+      labelSelectors:
+        app: data-service
 
-  # ── Probabilidad: 10% de los requests ────────────────────────
-  # Chaos Mesh aplica el fault a ~10% de las requests
-  # El 90% restante pasa normalmente por la aplicación
-  # Esto simula exactamente el CHAOS_ERROR_RATE=0.1 del laboratorio
-  # pero a nivel de red, no de código
-  # Nota: HTTPChaos no tiene campo probability directo en v1alpha1
-  # Se logra con el selector de proporción de pods:
-  mode: fixed-percent
-  value: "100"   # 100% de los pods de data-service reciben el chaos
-                 # El 10% de error se configura en replace.body
+    # Interceptar peticiones ENTRANTES a data-service
+    target: Request
+    port: 8002
+    path: "*"
 
-  # ── Duración ─────────────────────────────────────────────────
-  duration: "5m"
+    # Abortar y retornar HTTP 500
+    abort: true
+    status_code: 500
 
-  # ── Headers para identificar requests con chaos ──────────────
-  # Permite que el OTel Collector identifique spans durante el chaos
-  replace:
-    headers:
-      X-Chaos-Experiment: "error-rate-10pct"
-      X-Chaos-Active: "true"
+    # Duración de cada pulso de chaos: 30s
+    # 30s / 300s = 10% del tiempo
+    duration: "30s"
 
 ---
 # ════════════════════════════════════════════════════════════════
-# Alternativa: PodChaos (pod failure) para data-service
-# Más drástico — elimina pods directamente
-# Útil para probar que el sistema funciona con N-1 réplicas
+# Alternativa: pod-failure en data-service
+# Simula un pod en estado no-saludable sin reiniciarlo
 # ════════════════════════════════════════════════════════════════
+
 apiVersion: chaos-mesh.org/v1alpha1
 kind: PodChaos
 metadata:
   name: pod-failure-data-service
-  namespace: otel-lab
+  namespace: chaos-lab
   annotations:
-    experiment.chaos/type: "pod-failure"
-    experiment.chaos/use-when: "verificar alta disponibilidad con N-1 pods"
+    description: "pod-failure en data-service para verificar N-1"
+    target: "data-service"
+    owner: "equipo-sre"
 spec:
-  action: pod-failure    # Marca el pod como no saludable (simula crash)
-  # Alternativa: pod-kill (elimina el pod, K8s lo recrea)
-  # action: pod-kill
-
-  mode: one              # Solo afectar UN pod a la vez
-  # Blast radius: no matar más del 50% de las réplicas simultáneamente
-
+  action: pod-failure
+  mode: one
   selector:
     namespaces:
-      - otel-lab
+      - chaos-lab
     labelSelectors:
-      "app": "data-service"
-
+      app: data-service
   duration: "2m"
 
 ---
 # ════════════════════════════════════════════════════════════════
-# StressChaos: stress de CPU en service-a
-# Útil para verificar el panel de CPU overhead del dashboard
+# StressChaos: CPU stress en service-a
 # ════════════════════════════════════════════════════════════════
+
 apiVersion: chaos-mesh.org/v1alpha1
 kind: StressChaos
 metadata:
   name: cpu-stress-service-a
-  namespace: otel-lab
+  namespace: chaos-lab
   annotations:
-    experiment.chaos/type: "cpu-stress"
-    experiment.chaos/objective: "verificar alertas de CPU y panel 5 de Grafana"
+    description: "CPU stress en service-a para alertas de CPU"
+    target: "service-a"
+    owner: "equipo-sre"
 spec:
   mode: one
   selector:
     namespaces:
-      - otel-lab
+      - chaos-lab
     labelSelectors:
-      "app": "service-a"
-
+      app: service-a
   stressors:
     cpu:
-      workers: 2      # 2 threads de stress de CPU
-      load: 60        # 60% de carga de CPU
+      workers: 2
+      load: 60
     memory:
       workers: 1
-      size: "128MB"   # Consumir 128MB adicionales de memoria
-
+      size: "128MB"
   duration: "3m"
 
 ---
 # ════════════════════════════════════════════════════════════════
-# Schedule: ejecutar experimentos en horario programado
-# Útil para chaos continuo controlado en horario de oficina
+# Schedule: NetworkChaos programado en horario de oficina
 # ════════════════════════════════════════════════════════════════
+
 apiVersion: chaos-mesh.org/v1alpha1
 kind: Schedule
 metadata:
   name: scheduled-chaos-business-hours
-  namespace: otel-lab
+  namespace: chaos-lab
+  annotations:
+    description: "NetworkChaos programado 10am y 2pm en días hábiles"
 spec:
-  schedule: "0 10,14 * * MON-FRI"  # 10am y 2pm en días hábiles
+  schedule: "0 10,14 * * MON-FRI"
   type: NetworkChaos
   historyLimit: 5
-  concurrencyPolicy: Forbid          # No ejecutar si hay un chaos activo
+  concurrencyPolicy: Forbid
   networkChaos:
     action: delay
-    mode: one                         # Solo 1 pod a la vez en horario
+    mode: one
     selector:
-      namespaces: [otel-lab]
+      namespaces: [chaos-lab]
       labelSelectors:
         app: service-b
     delay:

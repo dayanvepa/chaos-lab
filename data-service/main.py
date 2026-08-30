@@ -8,7 +8,6 @@ import logging
 import os
 import time
 import random
-import json
 import psycopg2
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
@@ -27,15 +26,12 @@ from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.psycopg2 import Psycopg2Instrumentor
 
 # ── Config ─────────────────────────────────────────────────────────
-OTEL_ENDPOINT   = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://otel-collector:4317")
+OTEL_ENDPOINT   = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "otel-collector:4317")
 CLOUD_PROVIDER  = os.getenv("CLOUD_PROVIDER", "gcp")
 APP_VERSION     = os.getenv("APP_VERSION", "1.0.0")
 ENV             = os.getenv("ENVIRONMENT", "production")
 
-# DB según cloud provider
-# GCP Cloud SQL: postgresql://user:pass@/dbname?host=/cloudsql/project:region:instance
-# AWS RDS:       postgresql://user:pass@rds-endpoint:5432/dbname
-DB_DSN = os.getenv("DATABASE_URL", "postgresql://app:secret@postgres:5432/appdb")
+DB_DSN = os.getenv("DATABASE_URL", "postgresql://app:secret@postgres-svc:5432/appdb")
 
 # ── OTel Resource ──────────────────────────────────────────────────
 resource = Resource.create({
@@ -43,7 +39,6 @@ resource = Resource.create({
     SERVICE_VERSION: APP_VERSION,
     "deployment.environment": ENV,
     "cloud.provider": CLOUD_PROVIDER,
-    # GCP Cloud SQL o AWS RDS según el provider
     "db.system": "postgresql",
     "db.provider": "cloud-sql" if CLOUD_PROVIDER == "gcp" else "rds",
 })
@@ -85,7 +80,6 @@ db_errors_total = meter.create_counter(
     description="Total errores de base de datos",
     unit="1",
 )
-# SLI: disponibilidad del servicio de datos
 data_requests_total = meter.create_counter(
     "data_requests_total",
     description="Total requests al data-service",
@@ -117,20 +111,6 @@ Psycopg2Instrumentor().instrument(tracer_provider=tracer_provider)
 def get_connection():
     """Conecta a Cloud SQL (GCP) o RDS (AWS) según CLOUD_PROVIDER."""
     return psycopg2.connect(DB_DSN)
-
-# ── Chaos flags (Módulo D) ─────────────────────────────────────────
-CHAOS_LATENCY_MS  = int(os.getenv("CHAOS_LATENCY_MS", "0"))    # inyectar latencia
-CHAOS_ERROR_RATE  = float(os.getenv("CHAOS_ERROR_RATE", "0"))  # 0.0-1.0
-
-def apply_chaos():
-    """Aplica los experimentos de caos si están configurados."""
-    if CHAOS_LATENCY_MS > 0:
-        time.sleep(CHAOS_LATENCY_MS / 1000)
-        logger.warning("Chaos: latencia inyectada", extra={"latency_ms": CHAOS_LATENCY_MS})
-
-    if CHAOS_ERROR_RATE > 0 and random.random() < CHAOS_ERROR_RATE:
-        logger.error("Chaos: error inyectado", extra={"error_rate": CHAOS_ERROR_RATE})
-        raise HTTPException(status_code=500, detail="Chaos: error inyectado deliberadamente")
 
 # ── App ────────────────────────────────────────────────────────────
 @asynccontextmanager
@@ -168,25 +148,21 @@ async def get_products(category: str = "all"):
     """
     data_requests_total.add(1, {"endpoint": "/data/products", "cloud": CLOUD_PROVIDER})
 
-    # Aplicar chaos si está configurado (Módulo D)
-    apply_chaos()
-
     start = time.time()
     db_connections_active.add(1)
+    conn = None
+    cur = None
 
     with tracer.start_as_current_span(
         "db.query.products",
         kind=trace.SpanKind.CLIENT,
         attributes={
-            # ── OTel DB Semantic Conventions ─────────────────────
             "db.system":      "postgresql",
             "db.name":        "appdb",
             "db.operation":   "SELECT",
             "db.sql.table":   "products",
             "db.user":        "app",
-            # Atributo del provider cloud
             "db.connection_string": f"{CLOUD_PROVIDER}-db",
-            # Atributos de negocio
             "query.category": category,
             "query.cloud":    CLOUD_PROVIDER,
         }
@@ -202,12 +178,10 @@ async def get_products(category: str = "all"):
                 params.append(category)
             query += " LIMIT 50"
 
-            # Registrar el statement completo en el span
             span.set_attribute("db.statement", query)
 
             cur.execute(query, params)
             rows = cur.fetchall()
-            conn.close()
 
             duration = time.time() - start
             db_query_duration.record(duration, {
@@ -247,6 +221,16 @@ async def get_products(category: str = "all"):
             raise HTTPException(status_code=500, detail=f"DB error: {str(e)}")
         finally:
             db_connections_active.add(-1)
+            if cur is not None:
+                try:
+                    cur.close()
+                except Exception:
+                    pass
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
 
 
 @app.get("/data/analytics/{product_id}")
@@ -255,8 +239,6 @@ async def get_product_analytics(product_id: str):
     Query analítica más costosa — para demostrar latencia en el flame graph.
     Simula un JOIN con tabla de ventas y cálculo de métricas agregadas.
     """
-    apply_chaos()
-
     with tracer.start_as_current_span(
         "db.query.analytics",
         kind=trace.SpanKind.CLIENT,
@@ -284,13 +266,3 @@ async def get_product_analytics(product_id: str):
             "trace_id":       format(trace.get_current_span().get_span_context().trace_id, "032x"),
         }
         return result
-
-
-@app.get("/chaos/status")
-async def chaos_status():
-    """Estado actual de los experimentos de caos (Módulo D)."""
-    return {
-        "chaos_latency_ms":  CHAOS_LATENCY_MS,
-        "chaos_error_rate":  CHAOS_ERROR_RATE,
-        "chaos_active":      CHAOS_LATENCY_MS > 0 or CHAOS_ERROR_RATE > 0,
-    }

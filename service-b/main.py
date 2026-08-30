@@ -23,14 +23,12 @@ from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
 from opentelemetry.sdk.resources import Resource, SERVICE_NAME, SERVICE_VERSION
 from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
 from opentelemetry.exporter.otlp.proto.grpc.metric_exporter import OTLPMetricExporter
-from opentelemetry.exporter.prometheus import PrometheusMetricReader
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.psycopg2 import Psycopg2Instrumentor
 
 # ── Config ────────────────────────────────────────────────────────────────────
-OTEL_ENDPOINT   = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://otel-collector:4317")
+OTEL_ENDPOINT   = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "otel-collector:4317")
 DB_DSN          = os.getenv("DATABASE_URL", "postgresql://app:secret@postgres:5432/appdb")
-PROMETHEUS_PORT = int(os.getenv("PROMETHEUS_PORT", "9091"))
 ENV             = os.getenv("ENVIRONMENT", "production")
 APP_VERSION     = os.getenv("APP_VERSION", "1.0.0")
 
@@ -112,7 +110,7 @@ def get_db_connection():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     #start_http_server(PROMETHEUS_PORT)
-    logger.info("Prometheus metrics server started", extra={"port": PROMETHEUS_PORT})
+    logger.info("Service B started")
     yield
     tracer_provider.shutdown()
     meter_provider.shutdown()

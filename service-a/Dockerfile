@@ -16,7 +16,7 @@ COPY main.py .
 ENV SERVICE_NAME=service-a
 ENV APP_VERSION=1.0.0
 ENV ENVIRONMENT=production
-ENV PROMETHEUS_PORT=9064
+ENV PROM_METRICS_PORT=9064
 #9464/tcp → OpenTelemetry Prometheus exporter segun l a CNCF
 
 # Puerto de la app FastAPI

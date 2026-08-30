@@ -24,22 +24,19 @@ from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
 from opentelemetry.sdk.resources import Resource, SERVICE_NAME, SERVICE_VERSION
 from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
 from opentelemetry.exporter.otlp.proto.grpc.metric_exporter import OTLPMetricExporter
-from opentelemetry.exporter.prometheus import PrometheusMetricReader
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 from opentelemetry.instrumentation.psycopg2 import Psycopg2Instrumentor
 from opentelemetry.propagate import inject
 
 # ── Configuración desde variables de entorno ─────────────────────────────────
-OTEL_ENDPOINT   = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://otel-collector:4317")
-SERVICE_B_URL   = os.getenv("SERVICE_B_URL", "http://service-b:8001")
-DB_DSN          = os.getenv("DATABASE_URL", "postgresql://app:secret@postgres:5432/appdb")
-PROMETHEUS_PORT = int(os.getenv("PROMETHEUS_PORT", "9090"))
+OTEL_ENDPOINT   = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "otel-collector:4317")
+SERVICE_B_URL   = os.getenv("SERVICE_B_URL", "http://service-b-svc:8001")
+DB_DSN          = os.getenv("DATABASE_URL", "postgresql://app:secret@postgres-svc:5432/appdb")
 ENV             = os.getenv("ENVIRONMENT", "production")
 APP_VERSION     = os.getenv("APP_VERSION", "1.0.0")
 
 # ── 1. Resource: identidad del servicio en toda la telemetría ─────────────────
-# El Resource viaja en cada señal (traza, métrica, log) para identificar el origen.
 resource = Resource.create({
     SERVICE_NAME:    "service-a",
     SERVICE_VERSION: APP_VERSION,
@@ -51,18 +48,19 @@ resource = Resource.create({
 # ── 2. TracerProvider + OTLP exporter (gRPC → OTel Collector) ────────────────
 tracer_provider = TracerProvider(resource=resource)
 otlp_span_exporter = OTLPSpanExporter(endpoint=OTEL_ENDPOINT, insecure=True)
-# BatchSpanProcessor: agrupa spans antes de enviar → reduce overhead de red
 tracer_provider.add_span_processor(BatchSpanProcessor(otlp_span_exporter))
 trace.set_tracer_provider(tracer_provider)
 tracer = trace.get_tracer("service-a", APP_VERSION)
 
-# ── 3. MeterProvider + Prometheus reader (scraping en :9090/metrics) ──────────
-# PrometheusMetricReader expone las métricas OTel en formato Prometheus
+# ── 3. MeterProvider + OTLP metric exporter ──────────────────────────────────
 otlp_metric_exporter = OTLPMetricExporter(endpoint=OTEL_ENDPOINT, insecure=True)
-otlp_metric_reader = PeriodicExportingMetricReader(otlp_metric_exporter, export_interval_millis=15000)
+otlp_metric_reader = PeriodicExportingMetricReader(
+    otlp_metric_exporter,
+    export_interval_millis=15000,
+)
 meter_provider = MeterProvider(
     resource=resource,
-    metric_readers=[ otlp_metric_reader]
+    metric_readers=[otlp_metric_reader]
 )
 metrics.set_meter_provider(meter_provider)
 meter = metrics.get_meter("service-a", APP_VERSION)
@@ -95,14 +93,12 @@ active_requests = meter.create_up_down_counter(
 )
 
 # ── 5. Logging estructurado JSON con trace_id/span_id ────────────────────────
-# El trace_id en el log es el PUENTE que correlaciona log ↔ traza en Grafana.
 class OtelJsonFormatter(jsonlogger.JsonFormatter):
     def add_fields(self, log_record, record, message_dict):
         super().add_fields(log_record, record, message_dict)
         span = trace.get_current_span()
         ctx = span.get_span_context()
         if ctx and ctx.is_valid:
-            # Formato hexadecimal de 32 dígitos para trace_id (estándar W3C)
             log_record["trace_id"] = format(ctx.trace_id, "032x")
             log_record["span_id"]  = format(ctx.span_id, "016x")
         log_record["service"]     = "service-a"
@@ -115,9 +111,6 @@ logging.basicConfig(level=logging.INFO, handlers=[handler])
 logger = logging.getLogger("service-a")
 
 # ── 6. Auto-instrumentación de librerías ─────────────────────────────────────
-# FastAPIInstrumentor crea spans automáticos para cada endpoint HTTP
-# HTTPXClientInstrumentor propaga el W3C TraceContext hacia service-b
-# Psycopg2Instrumentor crea spans para cada query SQL
 FastAPIInstrumentor().instrument(tracer_provider=tracer_provider)
 HTTPXClientInstrumentor().instrument(tracer_provider=tracer_provider)
 Psycopg2Instrumentor().instrument(tracer_provider=tracer_provider)
@@ -129,11 +122,8 @@ def get_db_connection():
 # ── FastAPI App ───────────────────────────────────────────────────────────────
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # No se necesita iniciar porque ya PrometheusmETRIC EN LINA 56 ya lo hizo en el serv
-    # start_http_server(PROMETHEUS_PORT)
-    logger.info("Prometheus metrics server started", extra={"port": PROMETHEUS_PORT})
+    logger.info("Service A started")
     yield
-    # Shutdown: flushar todos los spans pendientes
     tracer_provider.shutdown()
     meter_provider.shutdown()
 
@@ -148,7 +138,7 @@ app = FastAPI(
 
 @app.get("/health")
 async def health():
-    """Health check — no genera trazas (excluido en el Collector)."""
+    """Health check."""
     return {"status": "ok", "service": "service-a"}
 
 
@@ -156,14 +146,13 @@ async def health():
 async def get_order(order_id: str, request: Request):
     """
     Flujo principal:
-    1. Consulta la DB para obtener metadatos del pedido (custom span: fetch.order.db)
-    2. Llama a service-b para enriquecer con datos de inventario (propagación W3C)
-    3. Retorna la respuesta consolidada
+    1. Consulta la DB para obtener metadatos del pedido.
+    2. Llama a service-b para enriquecer con datos de inventario.
+    3. Retorna la respuesta consolidada.
     """
     start = time.time()
     labels = {"endpoint": "/order", "method": "GET"}
     active_requests.add(1, labels)
-    http_requests_total.add(1, labels)
 
     try:
         # ── Custom span: lógica de negocio DB ────────────────────────────────
@@ -178,6 +167,8 @@ async def get_order(order_id: str, request: Request):
             }
         ) as db_span:
             db_start = time.time()
+            conn = None
+            cur = None
             try:
                 conn = get_db_connection()
                 cur = conn.cursor()
@@ -186,7 +177,6 @@ async def get_order(order_id: str, request: Request):
                     (order_id,)
                 )
                 row = cur.fetchone()
-                conn.close()
 
                 db_duration = time.time() - db_start
                 db_query_duration.record(db_duration, {"operation": "SELECT", "table": "orders"})
@@ -212,6 +202,12 @@ async def get_order(order_id: str, request: Request):
                 logger.error("DB query failed", extra={"error": str(e), "order_id": order_id})
                 raise HTTPException(status_code=500, detail="Database error")
 
+            finally:
+                if cur is not None:
+                    cur.close()
+                if conn is not None:
+                    conn.close()
+
         # ── Llamada a service-b (propagación automática de trace context) ────
         with tracer.start_as_current_span(
             "call.service-b.inventory",
@@ -224,11 +220,9 @@ async def get_order(order_id: str, request: Request):
         ) as sb_span:
             service_b_calls_total.add(1, {"status": "attempt"})
             try:
-                # HTTPXClientInstrumentor inyecta automáticamente el header
-                # traceparent: 00-{trace_id}-{span_id}-01 (W3C TraceContext)
                 async with httpx.AsyncClient(timeout=5.0) as client:
                     headers = {}
-                    inject(headers)  # propagación explícita como fallback
+                    inject(headers)
                     resp = await client.get(
                         f"{SERVICE_B_URL}/inventory/{order_data['product']}",
                         headers=headers,
@@ -239,17 +233,27 @@ async def get_order(order_id: str, request: Request):
                 service_b_calls_total.add(1, {"status": "success"})
                 sb_span.set_attribute("http.status_code", resp.status_code)
                 sb_span.set_attribute("inventory.available", inventory.get("available", 0))
-                logger.info("Inventory fetched from service-b",
-                            extra={"product": order_data["product"], "available": inventory.get("available")})
-                status_labels = {**labels, "status": "2xx"} 
+                logger.info(
+                    "Inventory fetched from service-b",
+                    extra={"product": order_data["product"], "available": inventory.get("available")}
+                )
+                status_labels = {**labels, "status": "2xx"}
+
             except httpx.HTTPStatusError as e:
                 service_b_calls_total.add(1, {"status": "error"})
                 sb_span.record_exception(e)
                 sb_span.set_status(trace.StatusCode.ERROR, str(e))
-                status_labels = {**labels, "status": f"{e.status_code // 100}xx"}
-                http_requests_total.add(1, status_labels)
+                status_labels = {**labels, "status": f"{e.response.status_code // 100}xx"}
                 logger.error("service-b call failed", extra={"error": str(e)})
                 inventory = {"available": -1, "error": "service-b unavailable"}
+
+            except (httpx.ConnectError, httpx.TimeoutException) as e:
+                service_b_calls_total.add(1, {"status": "error"})
+                sb_span.record_exception(e)
+                sb_span.set_status(trace.StatusCode.ERROR, str(e))
+                status_labels = {**labels, "status": "5xx"}
+                logger.error("service-b unreachable", extra={"error": str(e)})
+                inventory = {"available": -1, "error": "service-b unreachable"}
 
         total_duration = time.time() - start
         http_requests_total.add(1, status_labels)
@@ -270,6 +274,5 @@ async def metrics_health():
     """Estado del pipeline de telemetría."""
     return {
         "otel_collector": OTEL_ENDPOINT,
-        "prometheus_port": PROMETHEUS_PORT,
         "service_b_url": SERVICE_B_URL,
     }

@@ -2,18 +2,18 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: prometheus-config
-  namespace: otel-lab
+  namespace: chaos-lab
 data:
   prometheus.yaml: |
     global:
       scrape_interval:     15s
       evaluation_interval: 15s
       external_labels:
-        cluster:     otel-lab-chaos
+        cluster:     chaos-lab
         environment: production
 
     rule_files:
-      - /etc/prometheus/rules/*.yaml
+      - /etc/prometheus/rules.yaml
 
     scrape_configs:
       # OTel Collector — métricas de los microservicios
@@ -26,28 +26,8 @@ data:
         static_configs:
           - targets: ["otel-collector-svc:8888"]
 
-      # Scraping de pods con anotaciones prometheus.io/scrape
-      - job_name: kubernetes-pods
-        kubernetes_sd_configs:
-          - role: pod
-            namespaces:
-              names: [otel-lab]
-        relabel_configs:
-          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
-            action: keep
-            regex: "true"
-          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_port]
-            action: replace
-            target_label: __address__
-            regex: (.+)
-            replacement: ${1}
-
-      # LitmusChaos metrics
-      - job_name: litmus-chaos-operator
-        static_configs:
-          - targets: ["chaos-operator-metrics.litmus:8080"]
-
       # Chaos Mesh metrics
+      # Pendiente confirmar nombre exacto del Service tras instalar el chart de Helm
       - job_name: chaos-mesh-controller
         static_configs:
           - targets: ["chaos-controller-manager-metrics.chaos-mesh:10080"]
@@ -85,6 +65,11 @@ data:
               summary: "Anomalía correlacionada — Chaos experiment activo"
               description: "Error rate y latencia p99 anómalos simultáneamente"
 
+          # TODO: Verificar la label real que identifica al servicio (probablemente
+          # "service_name") consultando el endpoint /metrics del Collector tras
+          # activar resource_to_telemetry_conversion.enabled=true. La label
+          # 'job="service-b"' NO existe: todas las métricas llegan con
+          # job="otel-collector" porque provienen de un único scrape_config.
           - alert: ChaosLatencyDetected
             expr: |
               histogram_quantile(0.99,
