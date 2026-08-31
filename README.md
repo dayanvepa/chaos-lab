@@ -457,17 +457,20 @@ kubectl scale deployment data-service --replicas=3 -n chaos-lab
 
 ## Referencias
 
-1. **Rosenthal, C., & Hochstein, L. (2017).** *Chaos Engineering: Building Confidence in System Behavior through Experiments*. O'Reilly Media.
+1. **OpenTelemetry Authors. (2024).** OpenTelemetry Specification: Traces, Metrics, and Logs. Recuperado de https://opentelemetry.io/docs/
 
-2. **Beyer, B., Jones, C., Petoff, J., & Murphy, N. R. (2016).** *Site Reliability Engineering: How Google Runs Production Systems*. O'Reilly Media.
+2. **Jaeger.** Architecture Documentation. https://www.jaegertracing.io/docs/architecture/
 
-3. **Chaos Mesh Documentation** - https://chaos-mesh.org/docs/
+3. **Rosenthal, C., & Hochstein, L. (2017).** Chaos Engineering: Building Confidence in System Behavior through Experiments. O'Reilly Media.
 
-4. **Prometheus Documentation** - https://prometheus.io/docs/
+4. **Beyer, B., Jones, C., Petoff, J., & Murphy, N. R. (2016).** Site Reliability Engineering: How Google Runs Production Systems. O'Reilly Media.
 
-5. **OpenTelemetry Documentation** - https://opentelemetry.io/docs/
+5. **Chaos Mesh Authors. (2024).** Chaos Mesh Documentation: HTTPChaos, NetworkChaos, and Scheduling. Recuperado de https://chaos-mesh.org/docs/
 
-6. **Nygard, M. T. (2018).** *Release It! Design and Deploy Production-Ready Software* (2nd ed.). Pragmatic Bookshelf.
+6. **Prometheus Authors. (2024).** Prometheus Documentation: Querying, Alerting, and Best Practices. Recuperado de https://prometheus.io/docs/
+
+7. **Nygard, M. T. (2018).** Release It! Design and Deploy Production-Ready Software (2nd ed.). Pragmatic Bookshelf.
+
 
 ---
 
