@@ -9,6 +9,7 @@ import os
 import time
 import random
 import psycopg2
+from psycopg2 import pool
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 from pythonjsonlogger import jsonlogger
@@ -18,12 +19,15 @@ from opentelemetry import trace, metrics
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.view import View, ExplicitBucketHistogramAggregation
 from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
 from opentelemetry.sdk.resources import Resource, SERVICE_NAME, SERVICE_VERSION
 from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
 from opentelemetry.exporter.otlp.proto.grpc.metric_exporter import OTLPMetricExporter
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.psycopg2 import Psycopg2Instrumentor
+from opentelemetry.sdk.metrics._internal.exemplar import TraceBasedExemplarFilter
+from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 
 # ── Config ─────────────────────────────────────────────────────────
 OTEL_ENDPOINT   = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "otel-collector:4317")
@@ -38,29 +42,41 @@ resource = Resource.create({
     SERVICE_NAME:    "data-service",
     SERVICE_VERSION: APP_VERSION,
     "deployment.environment": ENV,
-    "cloud.provider": CLOUD_PROVIDER,
+    "cloud.provider": os.getenv("CLOUD_PROVIDER", "gcp"),
+    "host.name":     os.getenv("HOSTNAME", "local"),
     "db.system": "postgresql",
     "db.provider": "cloud-sql" if CLOUD_PROVIDER == "gcp" else "rds",
 })
 
 # ── TracerProvider ─────────────────────────────────────────────────
 tracer_provider = TracerProvider(resource=resource)
-tracer_provider.add_span_processor(
-    BatchSpanProcessor(OTLPSpanExporter(endpoint=OTEL_ENDPOINT, insecure=True))
-)
+otlp_span_exporter = OTLPSpanExporter(endpoint=OTEL_ENDPOINT, insecure=True)
+tracer_provider.add_span_processor(BatchSpanProcessor(otlp_span_exporter))
 trace.set_tracer_provider(tracer_provider)
 tracer = trace.get_tracer("data-service", APP_VERSION)
 
 # ── MeterProvider ──────────────────────────────────────────────────
-meter_provider = MeterProvider(
-    resource=resource,
-    metric_readers=[
-        PeriodicExportingMetricReader(
-            OTLPMetricExporter(endpoint=OTEL_ENDPOINT, insecure=True),
-            export_interval_millis=15000,
-        )
-    ],
+otlp_metric_exporter = OTLPMetricExporter(endpoint=OTEL_ENDPOINT, insecure=True)
+otlp_metric_reader   = PeriodicExportingMetricReader(otlp_metric_exporter, export_interval_millis=15000)
+
+# ✅ FIX: instrument_name debe coincidir EXACTO con el nombre real del histograma
+duration_view = View(
+    instrument_type=None,
+    instrument_name="db_query_duration_seconds",
+    aggregation=ExplicitBucketHistogramAggregation(
+        boundaries=[0.005, 0.010, 0.025, 0.050, 0.075,
+                    0.1, 0.25, 0.5, 0.75, 1.0,
+                    2.5, 5.0, 7.5, 10.0]
+    ),
 )
+
+meter_provider = MeterProvider(
+        resource=resource,
+        metric_readers=[otlp_metric_reader],
+        exemplar_filter=TraceBasedExemplarFilter(),
+        views=[duration_view],
+    )
+
 metrics.set_meter_provider(meter_provider)
 meter = metrics.get_meter("data-service", APP_VERSION)
 
@@ -69,6 +85,11 @@ db_query_duration = meter.create_histogram(
     "db_query_duration_seconds",
     description="Latencia de queries a Cloud SQL / RDS",
     unit="s",
+    explicit_bucket_boundaries_advisory=[
+            0.005, 0.010, 0.025, 0.050, 0.075,
+            0.1,   0.25,  0.5,   0.75,  1.0,
+            2.5,   5.0,   7.5,   10.0,
+        ],
 )
 db_connections_active = meter.create_up_down_counter(
     "db_connections_active",
@@ -104,13 +125,22 @@ logging.basicConfig(level=logging.INFO, handlers=[handler])
 logger = logging.getLogger("data-service")
 
 # ── Auto-instrumentación ───────────────────────────────────────────
-FastAPIInstrumentor().instrument(tracer_provider=tracer_provider)
+HTTPXClientInstrumentor().instrument(tracer_provider=tracer_provider)
 Psycopg2Instrumentor().instrument(tracer_provider=tracer_provider)
 
 # ── DB helpers ─────────────────────────────────────────────────────
+db_pool = pool.ThreadedConnectionPool(
+    minconn=5,
+    maxconn=50,
+    dsn=DB_DSN,
+)
+
 def get_connection():
-    """Conecta a Cloud SQL (GCP) o RDS (AWS) según CLOUD_PROVIDER."""
-    return psycopg2.connect(DB_DSN)
+    return db_pool.getconn()
+
+def release_connection(conn):
+    if conn is not None:
+        db_pool.putconn(conn)
 
 # ── App ────────────────────────────────────────────────────────────
 @asynccontextmanager
@@ -120,6 +150,7 @@ async def lifespan(app: FastAPI):
         "db_dsn_host": DB_DSN.split("@")[-1].split("/")[0],
     })
     yield
+    db_pool.closeall()
     tracer_provider.shutdown()
     meter_provider.shutdown()
 
@@ -130,6 +161,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+FastAPIInstrumentor.instrument_app(app, tracer_provider=tracer_provider)
 
 @app.get("/health")
 async def health():
@@ -222,15 +254,10 @@ async def get_products(category: str = "all"):
         finally:
             db_connections_active.add(-1)
             if cur is not None:
-                try:
-                    cur.close()
-                except Exception:
-                    pass
+                cur.close()
+
             if conn is not None:
-                try:
-                    conn.close()
-                except Exception:
-                    pass
+                release_connection(conn)
 
 
 @app.get("/data/analytics/{product_id}")
@@ -251,18 +278,35 @@ async def get_product_analytics(product_id: str):
             "query.type":    "analytics",
         }
     ) as span:
-        # Simular latencia de query analítica (50-300ms)
-        simulated_latency = random.uniform(0.05, 0.3)
-        time.sleep(simulated_latency)
+        try:
+            # Simular latencia de query analítica (50-300ms)
+            simulated_latency = random.uniform(0.05, 0.3)
+            time.sleep(simulated_latency)
 
-        span.set_attribute("db.query_duration_ms", round(simulated_latency * 1000, 2))
-        span.set_attribute("analytics.simulated", True)
+            # ✅ FIX: registrar la métrica de histograma, no solo el atributo del span
+            db_query_duration.record(simulated_latency, {
+                "operation":   "SELECT",
+                "table":       "sales",
+                "cloud":       CLOUD_PROVIDER,
+                "db.provider": "cloud-sql" if CLOUD_PROVIDER == "gcp" else "rds",
+            })
 
-        result = {
-            "product_id":     product_id,
-            "avg_quantity":   round(random.uniform(1, 10), 2),
-            "total_revenue":  round(random.uniform(1000, 50000), 2),
-            "query_duration": round(simulated_latency * 1000, 2),
-            "trace_id":       format(trace.get_current_span().get_span_context().trace_id, "032x"),
-        }
-        return result
+            span.set_attribute("db.query_duration_ms", round(simulated_latency * 1000, 2))
+            span.set_attribute("analytics.simulated", True)
+            span.set_status(trace.StatusCode.OK)
+
+            result = {
+                "product_id":     product_id,
+                "avg_quantity":   round(random.uniform(1, 10), 2),
+                "total_revenue":  round(random.uniform(1000, 50000), 2),
+                "query_duration": round(simulated_latency * 1000, 2),
+                "trace_id":       format(trace.get_current_span().get_span_context().trace_id, "032x"),
+            }
+            return result
+
+        except Exception as e:
+            db_errors_total.add(1, {"operation": "SELECT", "cloud": CLOUD_PROVIDER})
+            span.record_exception(e)
+            span.set_status(trace.StatusCode.ERROR, str(e))
+            logger.error("Analytics query fallida", extra={"error": str(e), "cloud": CLOUD_PROVIDER})
+            raise HTTPException(status_code=500, detail=f"Analytics error: {str(e)}")

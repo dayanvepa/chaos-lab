@@ -25,6 +25,14 @@ CREATE TABLE IF NOT EXISTS inventory (
     last_updated  TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     reserved      INTEGER NOT NULL DEFAULT 0
 );
+-- Tabla Products
+CREATE TABLE IF NOT EXISTS products (
+      id VARCHAR(36) PRIMARY KEY DEFAULT gen_random_uuid()::text,
+      name VARCHAR(100) NOT NULL,
+      category VARCHAR(50) NOT NULL,
+      price NUMERIC(10,2) NOT NULL,
+      stock INTEGER NOT NULL DEFAULT 0
+    );
 
 -- Datos de prueba: pedidos
 INSERT INTO orders (id, product, quantity, status, customer_id) VALUES
@@ -43,6 +51,12 @@ INSERT INTO inventory (product_id, available, warehouse, reserved) VALUES
     ('MONITOR-4K',   8, 'WH-BOGOTA', 1),
     ('HEADSET-Z',   22, 'WH-MAIN',   0)
 ON CONFLICT (product_id) DO NOTHING;
+
+INSERT INTO products (name, category, price, stock) VALUES
+      ('Laptop X1','Electronics',1299.99,15),
+      ('Mouse Pro','Peripherals',49.99,50),
+      ('Keyboard MK','Peripherals',89.99,30)
+    ON CONFLICT DO NOTHING;
 
 -- Función para actualizar updated_at automáticamente
 CREATE OR REPLACE FUNCTION update_updated_at()
