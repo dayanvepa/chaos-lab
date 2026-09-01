@@ -20,6 +20,7 @@ from opentelemetry import trace, metrics
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.view import View, ExplicitBucketHistogramAggregation
 from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
 from opentelemetry.sdk.resources import Resource, SERVICE_NAME, SERVICE_VERSION
 from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
@@ -52,9 +53,21 @@ otlp_metric_reader = PeriodicExportingMetricReader(
     OTLPMetricExporter(endpoint=OTEL_ENDPOINT, insecure=True),
     export_interval_millis=15000,
 )
+
+duration_view = View(
+    instrument_type=None,
+    instrument_name="service_b_http_request_duration_seconds",
+    aggregation=ExplicitBucketHistogramAggregation(
+        boundaries=[0.005, 0.010, 0.025, 0.050, 0.075,
+                    0.1, 0.25, 0.5, 0.75, 1.0,
+                    2.5, 5.0, 7.5, 10.0]
+    ),
+)
+
 meter_provider = MeterProvider(
     resource=resource,
     metric_readers=[ otlp_metric_reader],
+    views=[duration_view],
 )
 metrics.set_meter_provider(meter_provider)
 meter = metrics.get_meter("service-b", APP_VERSION)
