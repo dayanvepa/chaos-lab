@@ -10,7 +10,7 @@ import time
 import random
 from urllib import request
 import psycopg2
-
+from psycopg2 import pool
 from fastapi import FastAPI, HTTPException, Request
 from pythonjsonlogger import jsonlogger
 from contextlib import asynccontextmanager
@@ -43,9 +43,7 @@ resource = Resource.create({
 
 # ── TracerProvider ────────────────────────────────────────────────────────────
 tracer_provider = TracerProvider(resource=resource)
-tracer_provider.add_span_processor(
-    BatchSpanProcessor(OTLPSpanExporter(endpoint=OTEL_ENDPOINT, insecure=True))
-)
+tracer_provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=OTEL_ENDPOINT, insecure=True)))
 trace.set_tracer_provider(tracer_provider)
 tracer = trace.get_tracer("service-b", APP_VERSION)
 
@@ -100,33 +98,77 @@ service_b_http_requests = meter.create_counter(
 class OtelJsonFormatter(jsonlogger.JsonFormatter):
     def add_fields(self, log_record, record, message_dict):
         super().add_fields(log_record, record, message_dict)
-        span = trace.get_current_span()
-        ctx = span.get_span_context()
-        if ctx and ctx.is_valid:
-            log_record["trace_id"] = format(ctx.trace_id, "032x")
-            log_record["span_id"]  = format(ctx.span_id, "016x")
-        log_record["service"]     = "service-b"
+
+        current_span = trace.get_current_span()
+        span_context = current_span.get_span_context()
+
+        if span_context.is_valid:
+            log_record["trace_id"] = format(
+                span_context.trace_id,
+                "032x",
+            )
+            log_record["span_id"] = format(
+                span_context.span_id,
+                "016x",
+            )
+
+        log_record["service"] = "service-b"
+        log_record["version"] = APP_VERSION
         log_record["environment"] = ENV
 
+
 handler = logging.StreamHandler()
-handler.setFormatter(OtelJsonFormatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
-logging.basicConfig(level=logging.INFO, handlers=[handler])
+handler.setFormatter(
+    OtelJsonFormatter(
+        "%(asctime)s %(levelname)s %(name)s %(message)s"
+    )
+)
+
+logging.basicConfig(
+    level=logging.INFO,
+    handlers=[handler],
+)
+
 logger = logging.getLogger("service-b")
 
 # ── Auto-instrumentación ──────────────────────────────────────────────────────
 # FastAPIInstrumentor: extrae automáticamente el header traceparent
 # y continúa el trace iniciado por service-a — sin ninguna línea extra de código.
-FastAPIInstrumentor().instrument(
-    tracer_provider=tracer_provider,
-    meter_provider=meter_provider,
-)
 Psycopg2Instrumentor().instrument(tracer_provider=tracer_provider)
 
 # ── Cache en memoria (simulación) ─────────────────────────────────────────────
 _inventory_cache: dict[str, dict] = {}
 
+# ── Connection Pool PostgreSQL ────────────────────────────────────────────────
+db_pool = pool.ThreadedConnectionPool(
+    minconn=5,
+    maxconn=50,
+    dsn=DB_DSN,
+)
+
 def get_db_connection():
-    return psycopg2.connect(DB_DSN)
+    return db_pool.getconn()
+
+def release_db_connection(conn):
+    if conn is not None:
+        db_pool.putconn(conn)
+
+
+def get_current_trace_id() -> str:
+    """
+    Obtiene el trace_id del span HTTP activo creado por FastAPIInstrumentor.
+    """
+    current_span = trace.get_current_span()
+    span_context = current_span.get_span_context()
+
+    if not span_context.is_valid:
+        return "00000000000000000000000000000000"
+
+    return format(
+        span_context.trace_id,
+        "032x",
+    )
+
 
 # ── App ───────────────────────────────────────────────────────────────────────
 @asynccontextmanager
@@ -134,6 +176,7 @@ async def lifespan(app: FastAPI):
     #start_http_server(PROMETHEUS_PORT)
     logger.info("Service B started")
     yield
+    db_pool.closeall()
     tracer_provider.shutdown()
     meter_provider.shutdown()
 
@@ -144,17 +187,18 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+FastAPIInstrumentor.instrument_app(app, tracer_provider=tracer_provider)
 
 @app.middleware("http")
 async def http_metrics_middleware(request: Request, call_next):
-    start = time.perf_counter()
+    start = time.time()
     response = None
 
     try:
         response = await call_next(request)
         return response
     finally:
-        duration_seconds = time.perf_counter() - start
+        duration_seconds = time.time() - start
 
         route = request.scope.get("route")
         endpoint = route.path if route and hasattr(route, "path") else request.url.path
@@ -191,18 +235,27 @@ async def get_inventory(product_id: str):
     El trace_id es el MISMO que el de service-a — propagado vía W3C TraceContext.
     El flame graph en Jaeger mostrará este span como hijo del span de service-a.
     """
-    start = time.time()
+    
+    trace_id = get_current_trace_id()
     inventory_requests.add(1, {"product": product_id})
+
+    logger.info("Inventory request received",
+        extra={
+            "product_id": product_id,
+            "trace_id": trace_id,
+        },
+    )
 
     # ── Verificar cache en memoria ────────────────────────────────────────────
     if product_id in _inventory_cache:
         with tracer.start_as_current_span(
             "inventory.cache.hit",
             attributes={"cache.type": "in-memory", "product.id": product_id}
-        ):
+        ) as cache_span:
             cache_hits.add(1, {"product": product_id})
-            logger.info("Cache hit", extra={"product_id": product_id})
-            return _inventory_cache[product_id]
+            cache_span.set_attribute("inventory.cache_hit", True,)
+            logger.info("Cache hit", extra={"product_id": product_id,  "trace_id": trace_id,})
+            return { **_inventory_cache[product_id],  "trace_id": trace_id,}
 
     # ── Custom span: consulta DB de inventario ────────────────────────────────
     with tracer.start_as_current_span(
@@ -216,6 +269,8 @@ async def get_inventory(product_id: str):
         }
     ) as span:
         try:
+            db_start = time.time()
+
             conn = get_db_connection()
             cur = conn.cursor()
 
@@ -228,9 +283,7 @@ async def get_inventory(product_id: str):
                 (product_id,)
             )
             row = cur.fetchone()
-            conn.close()
-
-            duration = time.time() - start
+            duration = time.time() - db_start
             inventory_query_duration.record(duration, {"operation": "SELECT"})
 
             if not row:
@@ -257,17 +310,25 @@ async def get_inventory(product_id: str):
                     "product_id": product_id,
                     "available":  result["available"],
                     "duration_s": round(duration, 4),
+                     "trace_id": trace_id,
                 }
             )
-            return result
+            return {  **result,  "trace_id": trace_id,   }
 
         except HTTPException:
             raise
         except Exception as e:
             span.record_exception(e)
             span.set_status(trace.StatusCode.ERROR, str(e))
-            logger.error("Inventory DB query failed", extra={"error": str(e), "product_id": product_id})
+            logger.error("Inventory DB query failed", extra={"error": str(e), "product_id": product_id, "trace_id": trace_id,},)
             raise HTTPException(status_code=500, detail="Inventory service error")
+
+        finally:
+            if cur is not None:
+                cur.close()
+
+            if conn is not None:
+                 release_db_connection(conn)
 
 
 @app.post("/inventory/{product_id}/reserve")
@@ -283,11 +344,12 @@ async def reserve_inventory(product_id: str, quantity: int = 1):
             "reservation.units": quantity,
         }
     ) as span:
+        trace_id = get_current_trace_id()
         logger.info("Reserving inventory", extra={"product_id": product_id, "quantity": quantity})
 
         # Simular validación de negocio
         with tracer.start_as_current_span("inventory.validate.stock") as val_span:
-            time.sleep(random.uniform(0.01, 0.09))
+            time.sleep(random.uniform(0.005, 0.02))
             available = random.randint(0, 100)
             val_span.set_attribute("stock.available", available)
 
@@ -302,4 +364,11 @@ async def reserve_inventory(product_id: str, quantity: int = 1):
         # Invalidar cache
         _inventory_cache.pop(product_id, None)
 
-        return {"reserved": quantity, "product_id": product_id, "status": "confirmed"}
+        return {"reserved": quantity, "product_id": product_id, "status": "confirmed", "trace_id": trace_id,}
+
+@app.get("/telemetry/health")
+async def telemetry_health():
+    """Estado del pipeline de telemetría."""
+    return {
+        "otel_collector": OTEL_ENDPOINT,
+    }
