@@ -59,7 +59,6 @@ tracer = trace.get_tracer("data-service", APP_VERSION)
 otlp_metric_exporter = OTLPMetricExporter(endpoint=OTEL_ENDPOINT, insecure=True)
 otlp_metric_reader   = PeriodicExportingMetricReader(otlp_metric_exporter, export_interval_millis=15000)
 
-# ✅ FIX: instrument_name debe coincidir EXACTO con el nombre real del histograma
 duration_view = View(
     instrument_type=None,
     instrument_name="db_query_duration_seconds",
@@ -129,11 +128,9 @@ HTTPXClientInstrumentor().instrument(tracer_provider=tracer_provider)
 Psycopg2Instrumentor().instrument(tracer_provider=tracer_provider)
 
 # ── DB helpers ─────────────────────────────────────────────────────
-db_pool = pool.ThreadedConnectionPool(
-    minconn=5,
-    maxconn=50,
-    dsn=DB_DSN,
-)
+# ✅ FIX: pool más pequeño para no agotar max_connections de Postgres
+# con múltiples réplicas + otros servicios compartiendo la misma instancia
+db_pool = None
 
 def get_connection():
     return db_pool.getconn()
@@ -145,6 +142,41 @@ def release_connection(conn):
 # ── App ────────────────────────────────────────────────────────────
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    global db_pool
+
+    # ✅ FIX: crear el pool con retry/backoff dentro del lifespan
+    # en vez de a nivel de módulo, para no matar el proceso completo
+    # si Postgres rechaza la conexión inicial (too many clients)
+    retries = 5
+    last_error = None
+    for attempt in range(1, retries + 1):
+        try:
+            db_pool = pool.ThreadedConnectionPool(
+                minconn=5,
+                maxconn=30,
+                dsn=DB_DSN,
+            )
+            logger.info("Pool de conexiones a DB creado exitosamente", extra={
+                "attempt": attempt,
+                "cloud_provider": CLOUD_PROVIDER,
+            })
+            break
+        except psycopg2.OperationalError as e:
+            last_error = e
+            wait = 2 ** attempt
+            logger.warning("Fallo al crear pool de DB, reintentando", extra={
+                "attempt": attempt,
+                "max_retries": retries,
+                "wait_seconds": wait,
+                "error": str(e),
+            })
+            time.sleep(wait)
+    else:
+        logger.error("No se pudo crear el pool de DB tras reintentos", extra={
+            "error": str(last_error),
+        })
+        raise RuntimeError(f"No se pudo conectar a la base de datos tras {retries} intentos: {last_error}")
+
     logger.info("data-service iniciando", extra={
         "cloud_provider": CLOUD_PROVIDER,
         "db_dsn_host": DB_DSN.split("@")[-1].split("/")[0],
@@ -279,11 +311,9 @@ async def get_product_analytics(product_id: str):
         }
     ) as span:
         try:
-            # Simular latencia de query analítica (50-300ms)
             simulated_latency = random.uniform(0.05, 0.3)
             time.sleep(simulated_latency)
 
-            # ✅ FIX: registrar la métrica de histograma, no solo el atributo del span
             db_query_duration.record(simulated_latency, {
                 "operation":   "SELECT",
                 "table":       "sales",

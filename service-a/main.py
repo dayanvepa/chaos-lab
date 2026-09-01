@@ -136,8 +136,8 @@ Psycopg2Instrumentor().instrument(tracer_provider=tracer_provider)
 # ── Conexión DB ───────────────────────────────────────────────────────────────
 # ── Connection Pool PostgreSQL ────────────────────────────────────────────────
 db_pool = pool.ThreadedConnectionPool(
-    minconn=5,
-    maxconn=50,
+    minconn=1,
+    maxconn=10,
     dsn=DB_DSN,
 )
 

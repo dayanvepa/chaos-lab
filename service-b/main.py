@@ -154,8 +154,8 @@ _inventory_cache: dict[str, dict] = {}
 
 # ── Connection Pool PostgreSQL ────────────────────────────────────────────────
 db_pool = pool.ThreadedConnectionPool(
-    minconn=5,
-    maxconn=50,
+    minconn=1,
+    maxconn=15,
     dsn=DB_DSN,
 )
 

@@ -11,12 +11,12 @@ metadata:
   name: error-rate-data-service-10pct
   namespace: chaos-lab
   annotations:
-    description: "HTTPChaos 10% duty cycle: 30s de 500 cada 5 min"
+    description: "HTTPChaos 10% duty cycle: 60s de 500 cada 4 min"
     target: "data-service"
     objective: "Emular 10% de error rate aproximado"
     owner: "equipo-sre"
 spec:
-  schedule: "*/5 * * * *"
+  schedule: "*/4 * * * *"
   type: HTTPChaos
   historyLimit: 3
   concurrencyPolicy: Forbid
@@ -31,27 +31,27 @@ spec:
     # Interceptar RESPUESTAS salientes de data-service
     target: Response
     port: 8002
-    path: "*"
+    path: "/data/*"
 
     # Reemplazar el código de respuesta por 500
     replace:
       code: 500
 
-    duration: "30s"
+    duration: "60s"
 
 ---
 # ════
-# PodChaos: pod-failure en data-service
+# PodChaos: pod-failure en Service-b
 # ════
 
 apiVersion: chaos-mesh.org/v1alpha1
 kind: PodChaos
 metadata:
-  name: pod-failure-data-service
+  name: pod-failure-service-b
   namespace: chaos-lab
   annotations:
     description: "pod-failure en data-service para verificar N-1"
-    target: "data-service"
+    target: "service-b"
     owner: "equipo-sre"
 spec:
   action: pod-failure
@@ -60,7 +60,7 @@ spec:
     namespaces:
       - chaos-lab
     labelSelectors:
-      app: data-service
+      app: service-b
   duration: "2m"
 
 ---
@@ -68,30 +68,30 @@ spec:
 # StressChaos: CPU stress en service-a
 # ════
 
-apiVersion: chaos-mesh.org/v1alpha1
-kind: StressChaos
-metadata:
-  name: cpu-stress-service-a
-  namespace: chaos-lab
-  annotations:
-    description: "CPU stress en service-a para alertas de CPU"
-    target: "service-a"
-    owner: "equipo-sre"
-spec:
-  mode: one
-  selector:
-    namespaces:
-      - chaos-lab
-    labelSelectors:
-      app: service-a
-  stressors:
-    cpu:
-      workers: 2
-      load: 60
-    memory:
-      workers: 1
-      size: "128MB"
-  duration: "3m"
+#apiVersion: chaos-mesh.org/v1alpha1
+#kind: StressChaos
+#metadata:
+#  name: cpu-stress-service-a
+#  namespace: chaos-lab
+#  annotations:
+#    description: "CPU stress en service-a para alertas de CPU"
+#    target: "service-a"
+#    owner: "equipo-sre"
+#spec:
+#  mode: one
+#  selector:
+#    namespaces:
+#      - chaos-lab
+#    labelSelectors:
+#      app: service-a
+##  stressors:
+#    cpu:
+#      workers: 2
+#      load: 60
+#    memory:
+#      workers: 1
+#      size: "128MB"
+#  duration: "3m"
 
 ---
 # ════
@@ -99,30 +99,30 @@ spec:
 # Corrección: direction "to" no requiere target
 # ════
 
-apiVersion: chaos-mesh.org/v1alpha1
-kind: Schedule
-metadata:
-  name: scheduled-chaos-business-hours
-  namespace: chaos-lab
-  annotations:
-    description: "NetworkChaos programado 10am y 2pm en días hábiles"
-spec:
-  schedule: "0 10,14 * * MON-FRI"
-  type: NetworkChaos
-  historyLimit: 5
-  concurrencyPolicy: Forbid
-  networkChaos:
-    action: delay
-    mode: one
-    selector:
-      namespaces: [chaos-lab]
-      labelSelectors:
-        app: service-b
-    delay:
-      latency: "150ms"
-      correlation: "80"
+#apiVersion: chaos-mesh.org/v1alpha1
+#kind: Schedule
+#metadata:
+#  name: scheduled-chaos-business-hours
+#  namespace: chaos-lab
+#  annotations:
+#    description: "NetworkChaos programado 10am y 2pm en días hábiles"
+#spec:
+#  schedule: "0 10,14 * * MON-FRI"
+#  type: NetworkChaos
+#  historyLimit: 5
+#  concurrencyPolicy: Forbid
+#  networkChaos:
+#    action: delay
+#    mode: one
+#    selector:
+#      namespaces: [chaos-lab]
+#      labelSelectors:
+#        app: service-b
+#   delay:
+#      latency: "150ms"
+#      correlation: "80"
     # "to" afecta tráfico entrante al selector (service-b)
     # "from" afectaría tráfico saliente del selector
     # "both" requiere un campo target con selector peer
-    direction: to
-    duration: "5m"
+#    direction: to
+#    duration: "5m"
