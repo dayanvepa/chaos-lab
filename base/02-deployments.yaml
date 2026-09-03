@@ -1,10 +1,18 @@
-# ════════════════════════════════════════════════════════════════
-# 02-deployments.yaml
-# Todos los Deployments del laboratorio OTel en GKE
-# ════════════════════════════════════════════════════════════════
+# ════
+# 02-deployments-local.yaml
+# Todos los Deployments del laboratorio para Kubernetes local
+# ════
 
 ---
-# ── PostgreSQL ────────────────────────────────────────────────────
+# ServiceAccount para el Collector
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: otel-collector-sa
+  namespace: chaos-lab
+
+---
+# ── PostgreSQL ────
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -74,7 +82,7 @@ spec:
   type: ClusterIP
 
 ---
-# ── OTel Collector — DaemonSet (Agent) ───────────────────────────
+# ── OTel Collector — DaemonSet (Agent) ────
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -97,6 +105,7 @@ spec:
         prometheus.io/port: "8888"
     spec:
       serviceAccountName: otel-collector-sa
+      hostPID: true
       containers:
         - name: otel-collector
           image: otel/opentelemetry-collector-contrib:0.103.0
@@ -114,27 +123,10 @@ spec:
               name: health
             - containerPort: 55679
               name: zpages
+          envFrom:
+            - configMapRef:
+                name: chaos-lab-config
           env:
-            - name: ENVIRONMENT
-              valueFrom:
-                configMapKeyRef:
-                  name: chaos-lab-config
-                  key: ENVIRONMENT
-            - name: CLOUD_REGION
-              valueFrom:
-                configMapKeyRef:
-                  name: chaos-lab-config
-                  key: CLOUD_REGION
-            - name: CLOUD_PROVIDER
-              valueFrom:
-                configMapKeyRef:
-                  name: chaos-lab-config
-                  key: CLOUD_PROVIDER
-            - name: GCP_PROJECT_ID
-              valueFrom:
-                configMapKeyRef:
-                  name: chaos-lab-config
-                  key: GCP_PROJECT_ID
             - name: CHAOS_EXPERIMENT_ACTIVE
               value: "false"
           volumeMounts:
@@ -191,7 +183,7 @@ spec:
   type: ClusterIP
 
 ---
-# ── service-a ─────────────────────────────────────────────────────
+# ── service-a ────
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -214,7 +206,8 @@ spec:
     spec:
       containers:
         - name: service-a
-          image: us-central1-docker.pkg.dev/coastal-gantry-506317-k5/chaos-lab/service-a:1.0.0
+          image: chaos-lab/service-a:local
+          imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8000
               name: http
@@ -257,7 +250,7 @@ spec:
   type: ClusterIP
 
 ---
-# ── service-b ─────────────────────────────────────────────────────
+# ── service-b ────
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -280,7 +273,8 @@ spec:
     spec:
       containers:
         - name: service-b
-          image: us-central1-docker.pkg.dev/coastal-gantry-506317-k5/chaos-lab/service-b:1.0.0
+          image: chaos-lab/service-b:local
+          imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8001
               name: http
@@ -322,7 +316,7 @@ spec:
   type: ClusterIP
 
 ---
-# ── data-service ──────────────────────────────────────────────────
+# ── data-service ────
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -345,7 +339,8 @@ spec:
     spec:
       containers:
         - name: data-service
-          image: us-central1-docker.pkg.dev/coastal-gantry-506317-k5/chaos-lab/data-service:1.0.0
+          image: chaos-lab/data-service:local
+          imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8002
               name: http
@@ -382,7 +377,7 @@ spec:
   type: ClusterIP
 
 ---
-# ── Jaeger ────────────────────────────────────────────────────────
+# ── Jaeger ────
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -415,7 +410,7 @@ spec:
             - name: SPAN_STORAGE_TYPE
               value: memory
             - name: MEMORY_MAX_TRACES
-              value: "100000"
+              value: "10000"
           resources:
             requests:
               cpu: 100m
@@ -443,7 +438,7 @@ spec:
   type: ClusterIP
 
 ---
-# ── Prometheus ────────────────────────────────────────────────────
+# ── Prometheus ────
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -499,7 +494,7 @@ spec:
   type: ClusterIP
 
 ---
-# ── HPA para service-a (autoscaling) ─────────────────────────────
+# ── HPA para service-a (requiere metrics-server en local) ────
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:

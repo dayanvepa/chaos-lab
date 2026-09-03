@@ -10,7 +10,7 @@ data:
       evaluation_interval: 15s
       external_labels:
         cluster:     chaos-lab
-        environment: production
+        environment: local
 
     rule_files:
       - /etc/prometheus/rules.yaml
@@ -33,30 +33,45 @@ data:
       - name: aiops.anomaly_detection
         interval: 30s
         rules:
+          # ───────────────────────────────────────────────
+          # Recording rules (baseline y p99)
+          # ───────────────────────────────────────────────
           - record: job:error_rate:baseline_1h
             expr: |
               avg_over_time(
-                (rate(otelcol_service_b_http_requests_total{status=~"5.."}[5m])
-                 / rate(otelcol_service_b_http_requests_total[5m]))[1h:5m]
+                (rate(otelcol_service_b_http_requests_total{exported_job="chaos-lab/service-b", status=~"5.."}[5m])
+                 / clamp_min(rate(otelcol_service_b_http_requests_total{exported_job="chaos-lab/service-b"}[5m]), 1e-9))[1h:5m]
               )
 
           - record: job:latency_p99:current
             expr: |
               histogram_quantile(0.99,
-                rate(otelcol_service_b_http_request_duration_seconds_bucket[5m])
+                sum by (le) (
+                  rate(otelcol_service_b_http_request_duration_seconds_bucket{exported_job="chaos-lab/service-b"}[5m])
+                )
               )
 
+          # ───────────────────────────────────────────────
+          # Alerta 1: AIOpsCorrelatedAnomaly
+          # Correlación entre errores 5xx y latencia p99
+          # Ajustes para local:
+          #   - clamp_min evita división por 0
+          #   - ventana [2m] para mayor sensibilidad
+          #   - for: 30s para disparar rápido
+          #   - threshold error rate > 1%
+          #   - threshold latencia p99 > 250 ms
+          # ───────────────────────────────────────────────
           - alert: AIOpsCorrelatedAnomaly
             expr: |
               (
                 sum(rate(otelcol_service_b_http_requests_total{
                   exported_job="chaos-lab/service-b",
                   status=~"5.."
-                }[5m]))
+                }[2m]))
                 /
-                sum(rate(otelcol_service_b_http_requests_total{
+                clamp_min(sum(rate(otelcol_service_b_http_requests_total{
                   exported_job="chaos-lab/service-b"
-                }[5m]))
+                }[2m])), 1e-9)
               ) > 0.01
               and
               histogram_quantile(
@@ -64,16 +79,21 @@ data:
                 sum by (le) (
                   rate(otelcol_service_b_http_request_duration_seconds_bucket{
                     exported_job="chaos-lab/service-b"
-                  }[5m])
+                  }[2m])
                 )
               ) > 0.25
-            for: 1m
+            for: 30s
             labels:
               severity: critical
+              experiment: chaos-mesh-http-error
             annotations:
               summary: "Anomalía correlacionada en service-b"
-              description: "service-b presenta errores 5xx y latencia p99 superior a 250 ms"
+              description: "service-b presenta errores 5xx (>1%) y latencia p99 superior a 250 ms simultáneamente"
 
+          # ───────────────────────────────────────────────
+          # Alerta 2: ChaosLatencyDetected (INTACTA)
+          # Latencia p99 en service-a → service-b
+          # ───────────────────────────────────────────────
           - alert: ChaosLatencyDetected
             expr: |
               histogram_quantile(
@@ -81,8 +101,8 @@ data:
                 sum by (le) (
                   rate(
                     otelcol_service_a_http_request_duration_seconds_bucket{
-                      exported_job="chaos-lab/service-a",
-                      endpoint="/order/{order_id}"
+                    exported_job="chaos-lab/service-a",
+                    endpoint="/order/{order_id}"
                     }[2m]
                   )
                 )
@@ -95,15 +115,32 @@ data:
               summary: "Latencia anómala en service-a → service-b — Chaos Mesh activo"
               description: "La latencia p99 del endpoint /order/{order_id} de service-a supera 250 ms"
 
+          # ───────────────────────────────────────────────
+          # Alerta 3: HighBurnRate_PAGE
+          # Burn rate crítico sobre error budget del 0.5%
+          # Ajustes para local:
+          #   - ventana [15m] en vez de 1h para testing
+          #   - clamp_min evita división por 0
+          #   - factor 14.4 = 30-day burn rate multiplier
+          #   - for: 0m dispara inmediatamente
+          # ───────────────────────────────────────────────
           - alert: HighBurnRate_PAGE
             expr: |
               (
-                rate(otelcol_service_b_http_requests_total{status=~"5.."}[1h])
-                / rate(otelcol_service_b_http_requests_total[1h])
+                sum(rate(otelcol_data_requests_total{
+                  exported_job="chaos-lab/data-service",
+                  status=~"5.."
+                }[15m]))
+                /
+                clamp_min(sum(rate(otelcol_data_requests_total{
+                  exported_job="chaos-lab/data-service"
+                }[15m])), 1e-9)
               ) / 0.005 > 14.4
             for: 0m
             labels:
               severity: critical
               page: "true"
+              experiment: chaos-mesh-http-error
             annotations:
               summary: "Burn rate crítico — error budget agotándose"
+              description: "La tasa de errores de data-service está consumiendo el error budget (0.5%) 14.4x más rápido de lo permitido en ventana de 15m"

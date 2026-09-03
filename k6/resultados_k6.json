@@ -1,0 +1,20 @@
+{
+  "modo": "normal",
+  "timestamp": "2026-09-03T02:41:13.106Z",
+  "duracion_s": 191.0047,
+  "metricas": {
+    "total_requests": 4025,
+    "rps": 21.072779884474045,
+    "latencia_avg": 878.8052116770194,
+    "latencia_p95": 1569.907,
+    "latencia_p99": 3919.350319999999,
+    "error_rate_pct": 13.888198757763975,
+    "tasa_exito_pct": 11.945189156985403,
+    "burn_rate": 27.78
+  },
+  "slos": {
+    "latencia_p95_ok": false,
+    "error_rate_ok": false,
+    "burn_rate_ok": false
+  }
+}

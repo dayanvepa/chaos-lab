@@ -11,7 +11,7 @@ import random
 import psycopg2
 from psycopg2 import pool
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from pythonjsonlogger import jsonlogger
 
 # ── OTel SDK ──────────────────────────────────────────────────────
@@ -195,6 +195,40 @@ app = FastAPI(
 
 FastAPIInstrumentor.instrument_app(app, tracer_provider=tracer_provider)
 
+
+@app.middleware("http")
+async def http_metrics_middleware(request: Request, call_next):
+    start = time.time()
+    response = None
+
+    try:
+        response = await call_next(request)
+        return response
+    finally:
+        duration_seconds = time.time() - start
+
+        route = request.scope.get("route")
+        endpoint = (
+            route.path
+            if route and hasattr(route, "path")
+            else request.url.path
+        )
+
+        method = request.method
+        status = str(response.status_code) if response else "500"
+
+        labels = {
+            "endpoint": endpoint,
+            "method": method,
+            "status": status,
+        }
+        
+        data_requests_total.add(1,labels)
+       
+      
+# ── Endpoints ────
+
+
 @app.get("/health")
 async def health():
     return {"status": "ok", "service": "data-service", "cloud": CLOUD_PROVIDER}
@@ -210,8 +244,7 @@ async def get_products(category: str = "all"):
     - db.sql.table: products
     - db.statement: (query completa)
     """
-    data_requests_total.add(1, {"endpoint": "/data/products", "cloud": CLOUD_PROVIDER})
-
+    
     start = time.time()
     db_connections_active.add(1)
     conn = None

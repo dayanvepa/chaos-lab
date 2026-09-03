@@ -20,6 +20,6 @@ for request in $(seq 1 120); do
     "http://data-service-svc:8002/data/products" \
     2>&1
 
-  sleep 1
+  sleep 3
 done
 '
