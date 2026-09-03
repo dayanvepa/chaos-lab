@@ -35,6 +35,7 @@ from opentelemetry.sdk.metrics._internal.exemplar import TraceBasedExemplarFilte
 # ── Configuración desde variables de entorno ────
 OTEL_ENDPOINT   = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "otel-collector:4317")
 SERVICE_B_URL   = os.getenv("SERVICE_B_URL", "http://service-b-svc:8001")
+DATA_SERVICE_URL   = os.getenv("DATA_SERVICE_URL", "http://data-service-svc:8002")
 DB_DSN          = os.getenv("DATABASE_URL", "postgresql://app:secret@postgres-svc:5432/appdb")
 ENV             = os.getenv("ENVIRONMENT", "production")
 APP_VERSION     = os.getenv("APP_VERSION", "1.0.0")
@@ -108,6 +109,12 @@ service_a_service_b_calls_total = meter.create_counter(
 service_a_active_requests = meter.create_up_down_counter(
     "service_a_http_active_requests",
     description="Requests activos en vuelo en service-a",
+    unit="1",
+)
+
+service_a_data_service_calls_total  = meter.create_counter(
+    "service_a_data_service_calls_total",
+    description="Llamadas HTTP de service-a a service-b",
     unit="1",
 )
 
@@ -430,3 +437,111 @@ async def metrics_health():
         "otel_collector": OTEL_ENDPOINT,
         "service_b_url": SERVICE_B_URL,
     }
+
+
+@app.get("/products")
+async def get_products(request: Request):
+    """
+    Proxy hacia data-service: /data/products
+
+    1. Propaga el trace mediante W3C TraceContext (HTTPXClientInstrumentor).
+    2. Retorna la lista de productos desde data-service.
+    3. Registra métricas y logs correlacionados.
+    """
+
+    with tracer.start_as_current_span(
+        "products.fetch",
+        kind=trace.SpanKind.INTERNAL,
+        attributes={
+            "http.method": "GET",
+            "http.route": "/products",
+            "peer.service": "data-service",
+        },
+    ) as products_span:
+
+        span_context = products_span.get_span_context()
+        trace_id = format(span_context.trace_id, "032x")
+
+        # ─────────────────────────────────────────────────────────────
+        # Llamada a data-service
+        # ─────────────────────────────────────────────────────────────
+
+        with tracer.start_as_current_span(
+            "call.data-service.products",
+            kind=trace.SpanKind.CLIENT,
+            attributes={
+                "http.method": "GET",
+                "peer.service": "data-service",
+                "http.url": f"{DATA_SERVICE_URL}/data/products",
+            },
+        ) as data_span:
+
+            service_a_data_service_calls_total.add(1, {"status": "attempt"})
+
+            try:
+                async with httpx.AsyncClient(timeout=5.0) as client:
+
+                    response = await client.get(
+                        f"{DATA_SERVICE_URL}/data/products"
+                    )
+                    response.raise_for_status()
+                    products = response.json()
+
+                service_a_data_service_calls_total.add(1, {"status": "success"})
+
+                data_span.set_attribute("http.status_code", response.status_code)
+                data_span.set_attribute("products.count", len(products) if isinstance(products, list) else 0)
+
+                logger.info(
+                    "Products fetched from data-service",
+                    extra={
+                        "count": len(products) if isinstance(products, list) else 0,
+                        "status_code": response.status_code,
+                    },
+                )
+
+            except httpx.HTTPStatusError as e:
+                service_a_data_service_calls_total.add(1, {"status": "error"})
+
+                data_span.record_exception(e)
+                data_span.set_status(trace.StatusCode.ERROR, str(e))
+
+                logger.error(
+                    "data-service returned an HTTP error",
+                    extra={
+                        "error": str(e),
+                        "status_code": e.response.status_code,
+                    },
+                )
+
+                raise HTTPException(
+                    status_code=e.response.status_code,
+                    detail=f"data-service error: {e.response.text}",
+                )
+
+            except httpx.RequestError as e:
+                service_a_data_service_calls_total.add(1, {"status": "error"})
+
+                data_span.record_exception(e)
+                data_span.set_status(trace.StatusCode.ERROR, str(e))
+
+                logger.error(
+                    "Could not connect to data-service",
+                    extra={"error": str(e)},
+                )
+
+                raise HTTPException(
+                    status_code=503,
+                    detail="data-service unavailable",
+                )
+
+        # ─────────────────────────────────────────────────────────────
+        # Respuesta
+        # ─────────────────────────────────────────────────────────────
+
+        products_span.set_status(trace.StatusCode.OK)
+
+        return {
+            "products": products,
+            "trace_id": trace_id,
+        }

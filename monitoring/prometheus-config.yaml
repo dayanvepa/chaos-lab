@@ -28,6 +28,12 @@ data:
         static_configs:
           - targets: ["chaos-mesh-controller-manager.chaos-mesh.svc.cluster.local:10080"]
 
+      - job_name: kube-state-metrics
+        metrics_path: /metrics
+        static_configs:
+          - targets:
+              - kube-state-metrics.chaos-lab.svc.cluster.local:8080
+
   rules.yaml: |
     groups:
       - name: aiops.anomaly_detection
@@ -127,13 +133,15 @@ data:
           - alert: HighBurnRate_PAGE
             expr: |
               (
-                sum(rate(otelcol_data_requests_total{
-                  exported_job="chaos-lab/data-service",
+                sum(rate(otelcol_service_a_http_requests_total{
+                  endpoint="/products",
+                  exported_job="chaos-lab/service-a",
                   status=~"5.."
                 }[15m]))
                 /
-                clamp_min(sum(rate(otelcol_data_requests_total{
-                  exported_job="chaos-lab/data-service"
+                clamp_min(sum(rate(otelcol_service_a_http_requests_total{
+                  endpoint="/products",
+                  exported_job="chaos-lab/service-a",
                 }[15m])), 1e-9)
               ) / 0.005 > 14.4
             for: 0m
