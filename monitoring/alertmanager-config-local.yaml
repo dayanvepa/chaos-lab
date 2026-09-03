@@ -1,0 +1,74 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alertmanager-config
+  namespace: chaos-lab
+data:
+  alertmanager.yaml: |
+    global:
+      resolve_timeout: 5m
+
+    templates: []
+
+    route:
+      receiver: default
+      group_by: ["alertname", "service", "experiment", "namespace"]
+      group_wait: 20s
+      group_interval: 2m
+      repeat_interval: 2h
+      routes:
+        - matchers:
+            - severity="critical"
+          receiver: critical
+          continue: true
+
+        - matchers:
+            - severity="warning"
+          receiver: warning
+          mute_time_intervals: ["nightly_maintenance"]
+
+        - matchers:
+            - severity="info"
+          receiver: info
+
+    inhibit_rules:
+      - source_matchers:
+          - severity="critical"
+        target_matchers:
+          - severity=~"warning|info"
+        equal: ["alertname", "service", "namespace"]
+
+      - source_matchers:
+          - alertname="AIOpsCorrelatedAnomaly"
+        target_matchers:
+          - alertname=~"ErrorRateStaticThreshold|ErrorRateAnomalyDetected"
+        equal: ["service", "namespace"]
+
+    time_intervals:
+      - name: nightly_maintenance
+        time_intervals:
+          - weekdays: ["monday:friday"]
+            times:
+              - start_time: "00:00"
+                end_time: "06:00"
+
+    receivers:
+      - name: default
+        webhook_configs:
+          - url: http://alertmanager-sink-svc:8080/default
+            send_resolved: true
+
+      - name: critical
+        webhook_configs:
+          - url: http://alertmanager-sink-svc:8080/critical
+            send_resolved: true
+
+      - name: warning
+        webhook_configs:
+          - url: http://alertmanager-sink-svc:8080/warning
+            send_resolved: true
+
+      - name: info
+        webhook_configs:
+          - url: http://alertmanager-sink-svc:8080/info
+            send_resolved: true

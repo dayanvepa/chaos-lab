@@ -1,0 +1,68 @@
+# Falco para runtime security observability en Kubernetes local
+falco:
+  grpc:
+    enabled: true
+  grpcOutput:
+    enabled: true
+  httpOutput:
+    enabled: true
+  jsonOutput: true
+  jsonIncludeOutputProperty: true
+
+  webserver:
+    enabled: true
+    listenPort: 8765
+    prometheus_metrics_enabled: true
+
+  priority: debug
+
+# Reglas personalizadas para laboratorio integrador (Módulo C)
+customRules:
+  module-c-security-rules.yaml: |-
+    - macro: interactive_auth_binaries
+      condition: (proc.name in (su, sudo, ssh, sshd, login, passwd))
+
+    - rule: Intento de autenticacion interactiva en contenedor
+      desc: Detecta binarios de autenticación/privilegios ejecutados dentro de contenedores
+      condition: evt.type = execve and container and interactive_auth_binaries
+      output: "Intento de autenticacion en contenedor (user=%user.name container=%container.name image=%container.image.repository:%container.image.tag proc=%proc.cmdline)"
+      priority: WARNING
+      tags: [security, auth, container]
+
+    - rule: Shell interactiva en contenedor
+      desc: Detecta shells interactivas en contenedores (potencial acceso no autorizado)
+      condition: spawned_process and container and shell_procs and proc.tty != 0
+      output: "Shell interactiva detectada (user=%user.name container=%container.name image=%container.image.repository:%container.image.tag shell=%proc.name cmd=%proc.cmdline)"
+      priority: CRITICAL
+      tags: [security, shell, container]
+
+    - rule: Escritura en rutas sensibles del sistema
+      desc: Detecta escritura en directorios sensibles del filesystem dentro del contenedor
+      condition: open_write and container and fd.name startswith /etc
+      output: "Escritura en ruta sensible (user=%user.name container=%container.name file=%fd.name proc=%proc.cmdline)"
+      priority: ERROR
+      tags: [security, filesystem, container]
+
+    - rule: Herramienta de red potencialmente anomala
+      desc: Detecta ejecución de utilidades de scanning/exfiltración dentro de contenedores
+      condition: evt.type = execve and container and proc.name in (nmap, nc, netcat, tcpdump, tshark, wget, curl)
+      output: "Herramienta de red/análisis ejecutada en contenedor (container=%container.name proc=%proc.name cmd=%proc.cmdline)"
+      priority: WARNING
+      tags: [security, network, anomaly]
+
+falcosidekick:
+  enabled: true
+  replicaCount: 1
+
+  config:
+    debug: false
+    customfields: "env:local,lab:chaos-lab,module:C"
+
+  webui:
+    enabled: true
+
+  prometheus:
+    enabled: true
+
+  serviceMonitor:
+    enabled: false

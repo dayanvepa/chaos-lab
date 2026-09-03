@@ -1,0 +1,29 @@
+# Valores para Cilium/Hubble en entorno local (kind/minikube/docker-desktop)
+# Nota: usar solamente si el clúster ya soporta Cilium o en clúster nuevo.
+kubeProxyReplacement: false
+
+ipam:
+  mode: kubernetes
+
+hubble:
+  enabled: true
+  relay:
+    enabled: true
+  ui:
+    enabled: true
+  metrics:
+    enabled:
+      - dns:query;ignoreAAAA
+      - drop
+      - tcp
+      - flow
+      - port-distribution
+      - icmp
+      - http
+
+prometheus:
+  enabled: true
+
+operator:
+  prometheus:
+    enabled: true

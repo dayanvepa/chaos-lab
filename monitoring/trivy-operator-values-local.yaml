@@ -1,0 +1,10 @@
+# Trivy Operator para señal de CVEs activos en clúster local
+trivy:
+  ignoreUnfixed: true
+  severity: "CRITICAL,HIGH"
+
+serviceMonitor:
+  enabled: false
+
+operator:
+  metricsVulnIdEnabled: true

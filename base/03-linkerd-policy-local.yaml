@@ -1,0 +1,136 @@
+# ════
+# 03-linkerd-policy-local.yaml
+# Políticas Linkerd para observabilidad L7 + mTLS en chaos-lab
+# Requiere Linkerd >= 2.13 y CRDs de policy instaladas
+# ════
+
+---
+apiVersion: policy.linkerd.io/v1beta1
+kind: Server
+metadata:
+  name: service-a-http
+  namespace: chaos-lab
+spec:
+  podSelector:
+    matchLabels:
+      app: service-a
+  port: 8000
+  proxyProtocol: HTTP/1
+
+---
+apiVersion: policy.linkerd.io/v1beta1
+kind: Server
+metadata:
+  name: service-b-http
+  namespace: chaos-lab
+spec:
+  podSelector:
+    matchLabels:
+      app: service-b
+  port: 8001
+  proxyProtocol: HTTP/1
+
+---
+apiVersion: policy.linkerd.io/v1beta1
+kind: Server
+metadata:
+  name: data-service-http
+  namespace: chaos-lab
+spec:
+  podSelector:
+    matchLabels:
+      app: data-service
+  port: 8002
+  proxyProtocol: HTTP/1
+
+---
+apiVersion: policy.linkerd.io/v1beta1
+kind: Server
+metadata:
+  name: postgres-cloudsql
+  namespace: chaos-lab
+spec:
+  podSelector:
+    matchLabels:
+      app: postgres
+  port: 5432
+  proxyProtocol: opaque
+
+---
+apiVersion: policy.linkerd.io/v1beta1
+kind: Server
+metadata:
+  name: postgres-rds
+  namespace: chaos-lab
+spec:
+  podSelector:
+    matchLabels:
+      app: postgres-rds
+  port: 5432
+  proxyProtocol: opaque
+
+---
+# Permite solo tráfico autenticado mTLS entre workloads meshed
+apiVersion: policy.linkerd.io/v1beta1
+kind: ServerAuthorization
+metadata:
+  name: allow-mtls-chaos-lab-to-service-a
+  namespace: chaos-lab
+spec:
+  server:
+    name: service-a-http
+  client:
+    meshTLS:
+      unauthenticatedTLS: false
+
+---
+apiVersion: policy.linkerd.io/v1beta1
+kind: ServerAuthorization
+metadata:
+  name: allow-mtls-chaos-lab-to-service-b
+  namespace: chaos-lab
+spec:
+  server:
+    name: service-b-http
+  client:
+    meshTLS:
+      unauthenticatedTLS: false
+
+---
+apiVersion: policy.linkerd.io/v1beta1
+kind: ServerAuthorization
+metadata:
+  name: allow-mtls-chaos-lab-to-data-service
+  namespace: chaos-lab
+spec:
+  server:
+    name: data-service-http
+  client:
+    meshTLS:
+      unauthenticatedTLS: false
+
+---
+apiVersion: policy.linkerd.io/v1beta1
+kind: ServerAuthorization
+metadata:
+  name: allow-mtls-chaos-lab-to-postgres-cloudsql
+  namespace: chaos-lab
+spec:
+  server:
+    name: postgres-cloudsql
+  client:
+    meshTLS:
+      unauthenticatedTLS: false
+
+---
+apiVersion: policy.linkerd.io/v1beta1
+kind: ServerAuthorization
+metadata:
+  name: allow-mtls-chaos-lab-to-postgres-rds
+  namespace: chaos-lab
+spec:
+  server:
+    name: postgres-rds
+  client:
+    meshTLS:
+      unauthenticatedTLS: false

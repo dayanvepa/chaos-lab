@@ -1,0 +1,1009 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboard-otel-lab-local
+  namespace: chaos-lab
+  labels:
+    grafana_dashboard: "1"
+data:
+  otel-lab-dashboard.json: |
+    {
+      "annotations": {
+        "list": [
+          {
+            "builtIn": 1,
+            "datasource": {
+              "type": "grafana",
+              "uid": "-- Grafana --"
+            },
+            "enable": true,
+            "hide": true,
+            "iconColor": "rgba(0, 211, 255, 1)",
+            "name": "Annotations & Alerts",
+            "type": "dashboard"
+          }
+        ]
+      },
+      "editable": true,
+      "fiscalYearStartMonth": 0,
+      "graphTooltip": 0,
+      "id": null,
+      "links": [],
+      "liveNow": false,
+      "panels": [
+        {
+          "collapsed": false,
+          "gridPos": {
+            "h": 1,
+            "w": 24,
+            "x": 0,
+            "y": 0
+          },
+          "id": 100,
+          "panels": [],
+          "title": "SLIs base (pipeline OTel)",
+          "type": "row"
+        },
+        {
+          "id": 1,
+          "title": "SLI-1: Tasa de Disponibilidad (% requests exitosos)",
+          "description": "SLI de disponibilidad usando métricas reales por servicio y filtro por exported_job.",
+          "type": "gauge",
+          "gridPos": {
+            "x": 0,
+            "y": 1,
+            "w": 6,
+            "h": 8
+          },
+          "datasource": "Prometheus",
+          "targets": [
+            {
+              "expr": "100 * (\n  (sum(rate(otelcol_service_a_http_requests_total{status=~\"2..\", exported_job=~\"$service\"}[$interval])) + sum(rate(otelcol_service_b_http_requests_total{status=~\"2..\", exported_job=~\"$service\"}[$interval])) + sum(rate(otelcol_data_requests_total{status=~\"2..\", exported_job=~\"$service\"}[$interval])))\n  /\n  (sum(rate(otelcol_service_a_http_requests_total{exported_job=~\"$service\"}[$interval])) + sum(rate(otelcol_service_b_http_requests_total{exported_job=~\"$service\"}[$interval])) + sum(rate(otelcol_data_requests_total{exported_job=~\"$service\"}[$interval])))\n)",
+              "legendFormat": "Disponibilidad %",
+              "instant": true,
+              "refId": "A"
+            }
+          ],
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "orientation": "auto",
+            "showThresholdLabels": true,
+            "showThresholdMarkers": true
+          },
+          "fieldConfig": {
+            "defaults": {
+              "min": 95,
+              "max": 100,
+              "unit": "percent",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": 0
+                  },
+                  {
+                    "color": "yellow",
+                    "value": 99
+                  },
+                  {
+                    "color": "green",
+                    "value": 99.5
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "id": 2,
+          "title": "SLI-2: Latencia p50 / p95 / p99 (segundos)",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 6,
+            "y": 1,
+            "w": 9,
+            "h": 8
+          },
+          "datasource": "Prometheus",
+          "targets": [
+            {
+              "expr": "histogram_quantile(0.50, (sum by (le, exported_job) (rate(otelcol_service_a_http_request_duration_seconds_bucket{exported_job=~\"$service\"}[$interval])) or sum by (le, exported_job) (rate(otelcol_service_b_http_request_duration_seconds_bucket{exported_job=~\"$service\"}[$interval]))))",
+              "legendFormat": "p50 — {{exported_job}}",
+              "refId": "A"
+            },
+            {
+              "expr": "histogram_quantile(0.95, (sum by (le, exported_job) (rate(otelcol_service_a_http_request_duration_seconds_bucket{exported_job=~\"$service\"}[$interval])) or sum by (le, exported_job) (rate(otelcol_service_b_http_request_duration_seconds_bucket{exported_job=~\"$service\"}[$interval]))))",
+              "legendFormat": "p95 — {{exported_job}}",
+              "refId": "B"
+            },
+            {
+              "expr": "histogram_quantile(0.99, (sum by (le, exported_job) (rate(otelcol_service_a_http_request_duration_seconds_bucket{exported_job=~\"$service\"}[$interval])) or sum by (le, exported_job) (rate(otelcol_service_b_http_request_duration_seconds_bucket{exported_job=~\"$service\"}[$interval]))))",
+              "legendFormat": "p99 — {{exported_job}}",
+              "refId": "C"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "custom": {
+                "lineWidth": 2
+              }
+            }
+          },
+          "options": {
+            "tooltip": {
+              "mode": "multi"
+            },
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "last",
+                "max"
+              ]
+            }
+          }
+        },
+        {
+          "id": 3,
+          "title": "SLI-3: Error Rate (tasa de errores 5xx)",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 15,
+            "y": 1,
+            "w": 9,
+            "h": 8
+          },
+          "datasource": "Prometheus",
+          "targets": [
+            {
+              "expr": "100 * (sum(rate(otelcol_service_a_http_requests_total{status=~\"5..\", exported_job=~\"$service\"}[$interval])) + sum(rate(otelcol_service_b_http_requests_total{status=~\"5..\", exported_job=~\"$service\"}[$interval])) + sum(rate(otelcol_data_requests_total{status=~\"5..\", exported_job=~\"$service\"}[$interval]))) / (sum(rate(otelcol_service_a_http_requests_total{exported_job=~\"$service\"}[$interval])) + sum(rate(otelcol_service_b_http_requests_total{exported_job=~\"$service\"}[$interval])) + sum(rate(otelcol_data_requests_total{exported_job=~\"$service\"}[$interval])))",
+              "legendFormat": "Error Rate %",
+              "refId": "A"
+            },
+            {
+              "expr": "0.5",
+              "legendFormat": "SLO threshold (0.5%)",
+              "refId": "B"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent"
+            }
+          }
+        },
+        {
+          "id": 4,
+          "title": "SLI-4: Throughput (RPS)",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 0,
+            "y": 9,
+            "w": 8,
+            "h": 7
+          },
+          "datasource": "Prometheus",
+          "targets": [
+            {
+              "expr": "sum(rate(otelcol_service_a_http_requests_total{exported_job=~\"$service\"}[$interval])) by (exported_job)",
+              "legendFormat": "service-a — {{exported_job}}",
+              "refId": "A"
+            },
+            {
+              "expr": "sum(rate(otelcol_service_b_http_requests_total{exported_job=~\"$service\"}[$interval])) by (exported_job)",
+              "legendFormat": "service-b — {{exported_job}}",
+              "refId": "B"
+            },
+            {
+              "expr": "sum(rate(otelcol_data_requests_total{exported_job=~\"$service\"}[$interval])) by (exported_job)",
+              "legendFormat": "data-service — {{exported_job}}",
+              "refId": "C"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "reqps"
+            }
+          }
+        },
+        {
+          "id": 5,
+          "title": "CPU Overhead — Servicios + OTel Collector",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 8,
+            "y": 9,
+            "w": 8,
+            "h": 7
+          },
+          "datasource": "Prometheus",
+          "targets": [
+            {
+              "expr": "rate(process_cpu_seconds_total{exported_job=~\"$service\"}[$interval]) * 100",
+              "legendFormat": "CPU % — {{exported_job}}",
+              "refId": "A"
+            },
+            {
+              "expr": "rate(otelcol_process_cpu_seconds[$interval]) * 100",
+              "legendFormat": "CPU % — OTel Collector",
+              "refId": "B"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent"
+            }
+          }
+        },
+        {
+          "id": 6,
+          "title": "OTel Collector — Spans enviados/rechazados/cola",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 16,
+            "y": 9,
+            "w": 8,
+            "h": 7
+          },
+          "datasource": "Prometheus",
+          "targets": [
+            {
+              "expr": "rate(otelcol_exporter_sent_spans_total[5m])",
+              "legendFormat": "Spans enviados/s — {{exporter}}",
+              "refId": "A"
+            },
+            {
+              "expr": "rate(otelcol_exporter_enqueue_failed_spans_total[5m])",
+              "legendFormat": "Spans rechazados/s — {{exporter}}",
+              "refId": "B"
+            },
+            {
+              "expr": "otelcol_exporter_queue_size",
+              "legendFormat": "Cola spans — {{exporter}}",
+              "refId": "C"
+            },
+            {
+              "expr": "rate(otelcol_processor_dropped_spans_total[5m])",
+              "legendFormat": "Spans descartados/s",
+              "refId": "D"
+            }
+          ]
+        },
+        {
+          "id": 7,
+          "title": "Burn Rate — Error Budget 1h",
+          "type": "stat",
+          "gridPos": {
+            "x": 0,
+            "y": 16,
+            "w": 6,
+            "h": 5
+          },
+          "datasource": "Prometheus",
+          "targets": [
+            {
+              "expr": "((sum(rate(otelcol_service_a_http_requests_total{status=~\"5..\", exported_job=~\"$service\"}[1h])) + sum(rate(otelcol_service_b_http_requests_total{status=~\"5..\", exported_job=~\"$service\"}[1h])) + sum(rate(otelcol_data_requests_total{status=~\"5..\", exported_job=~\"$service\"}[1h]))) / (sum(rate(otelcol_service_a_http_requests_total{exported_job=~\"$service\"}[1h])) + sum(rate(otelcol_service_b_http_requests_total{exported_job=~\"$service\"}[1h])) + sum(rate(otelcol_data_requests_total{exported_job=~\"$service\"}[1h])))) / 0.005",
+              "legendFormat": "Burn Rate 1h",
+              "instant": true,
+              "refId": "A"
+            }
+          ],
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "colorMode": "background",
+            "graphMode": "none",
+            "textMode": "value_and_name"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 2,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": 0
+                  },
+                  {
+                    "color": "yellow",
+                    "value": 6
+                  },
+                  {
+                    "color": "red",
+                    "value": 14.4
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "id": 8,
+          "title": "Propagación W3C TraceContext — llamadas service-a → service-b",
+          "type": "table",
+          "gridPos": {
+            "x": 6,
+            "y": 16,
+            "w": 18,
+            "h": 5
+          },
+          "datasource": "Prometheus",
+          "targets": [
+            {
+              "expr": "sum(rate(otelcol_service_a_service_b_calls_total{exported_job=~\"$service\"}[5m])) by (exported_job, status)",
+              "legendFormat": "{{exported_job}} {{status}}",
+              "format": "table",
+              "instant": true,
+              "refId": "A"
+            }
+          ],
+          "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "renameByName": {
+                  "exported_job": "Servicio",
+                  "status": "Status",
+                  "Value": "Req/s"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "collapsed": false,
+          "gridPos": {
+            "h": 1,
+            "w": 24,
+            "x": 0,
+            "y": 21
+          },
+          "id": 200,
+          "panels": [],
+          "title": "Módulo B — AIOps",
+          "type": "row"
+        },
+        {
+          "id": 21,
+          "title": "Error Rate: actual vs baseline dinámico",
+          "type": "timeseries",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 22
+          },
+          "datasource": "Prometheus",
+          "targets": [
+            {
+              "expr": "service_b:error_rate:5m",
+              "legendFormat": "error_rate actual",
+              "refId": "A"
+            },
+            {
+              "expr": "service_b:error_rate:baseline_1h",
+              "legendFormat": "baseline 1h",
+              "refId": "B"
+            },
+            {
+              "expr": "service_b:error_rate:anomaly_threshold",
+              "legendFormat": "baseline + 2σ",
+              "refId": "C"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percentunit",
+              "custom": {
+                "lineWidth": 2
+              }
+            }
+          }
+        },
+        {
+          "id": 22,
+          "title": "Latencia p99 vs SLO",
+          "type": "timeseries",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 22
+          },
+          "datasource": "Prometheus",
+          "targets": [
+            {
+              "expr": "service_b:latency_p99:5m",
+              "legendFormat": "latency p99",
+              "refId": "A"
+            },
+            {
+              "expr": "vector(0.25)",
+              "legendFormat": "SLO threshold (250ms)",
+              "refId": "B"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "custom": {
+                "lineWidth": 2
+              }
+            }
+          }
+        },
+        {
+          "id": 23,
+          "title": "Alertas activas (firing)",
+          "type": "stat",
+          "gridPos": {
+            "h": 8,
+            "w": 8,
+            "x": 0,
+            "y": 30
+          },
+          "datasource": "Prometheus",
+          "targets": [
+            {
+              "expr": "sum(ALERTS{alertstate=\"firing\"})",
+              "legendFormat": "alerts firing",
+              "refId": "A"
+            }
+          ],
+          "options": {
+            "colorMode": "background",
+            "graphMode": "none",
+            "justifyMode": "center",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "value"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "red",
+                    "value": 1
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "id": 24,
+          "title": "Panel de correlación (anomalías activas)",
+          "type": "table",
+          "gridPos": {
+            "h": 8,
+            "w": 16,
+            "x": 8,
+            "y": 30
+          },
+          "datasource": "Prometheus",
+          "targets": [
+            {
+              "expr": "ALERTS{alertname=~\"AIOpsCorrelatedAnomaly|ErrorRateAnomalyDetected|ErrorRateStaticThreshold\", alertstate=~\"pending|firing\"}",
+              "format": "table",
+              "instant": true,
+              "refId": "A"
+            }
+          ],
+          "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true
+                }
+              }
+            }
+          ],
+          "options": {
+            "showHeader": true
+          }
+        },
+        {
+          "id": 25,
+          "title": "Comparativo de ruido de alertas",
+          "type": "timeseries",
+          "gridPos": {
+            "h": 8,
+            "w": 24,
+            "x": 0,
+            "y": 38
+          },
+          "datasource": "Prometheus",
+          "targets": [
+            {
+              "expr": "sum(ALERTS{alertname=\"ErrorRateStaticThreshold\",alertstate=\"firing\"})",
+              "legendFormat": "firing estáticas",
+              "refId": "A"
+            },
+            {
+              "expr": "sum(ALERTS{alertname=\"ErrorRateAnomalyDetected\",alertstate=\"firing\"})",
+              "legendFormat": "firing dinámicas (baseline+2σ)",
+              "refId": "B"
+            },
+            {
+              "expr": "sum(ALERTS{alertname=\"AIOpsCorrelatedAnomaly\",alertstate=\"firing\"})",
+              "legendFormat": "firing correlacionadas",
+              "refId": "C"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          }
+        },
+        {
+          "collapsed": false,
+          "gridPos": {
+            "h": 1,
+            "w": 24,
+            "x": 0,
+            "y": 46
+          },
+          "id": 300,
+          "panels": [],
+          "title": "Módulo C — Seguridad",
+          "type": "row"
+        },
+        {
+          "id": 31,
+          "title": "Alertas de seguridad activas (firing)",
+          "type": "stat",
+          "gridPos": {
+            "h": 4,
+            "w": 6,
+            "x": 0,
+            "y": 47
+          },
+          "datasource": "Prometheus",
+          "targets": [
+            {
+              "expr": "module_c:security_alerts_firing",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "graphMode": "none",
+            "colorMode": "value"
+          }
+        },
+        {
+          "id": 32,
+          "title": "Intentos autenticación/shell (Falco)",
+          "type": "stat",
+          "gridPos": {
+            "h": 4,
+            "w": 6,
+            "x": 6,
+            "y": 47
+          },
+          "datasource": "Prometheus",
+          "targets": [
+            {
+              "expr": "module_c:falco_auth_attempts_rps:5m",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "reqps"
+            }
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "graphMode": "none",
+            "colorMode": "value"
+          }
+        },
+        {
+          "id": 33,
+          "title": "CVEs críticos activos",
+          "type": "stat",
+          "gridPos": {
+            "h": 4,
+            "w": 6,
+            "x": 12,
+            "y": 47
+          },
+          "datasource": "Prometheus",
+          "targets": [
+            {
+              "expr": "sum(trivy_image_vulnerabilities{severity=\"CRITICAL\"})",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "graphMode": "none",
+            "colorMode": "value"
+          }
+        },
+        {
+          "id": 34,
+          "title": "Drops de red (Hubble/Cilium)",
+          "type": "stat",
+          "gridPos": {
+            "h": 4,
+            "w": 6,
+            "x": 18,
+            "y": 47
+          },
+          "datasource": "Prometheus",
+          "targets": [
+            {
+              "expr": "module_c:hubble_drop_rps:5m",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "reqps"
+            }
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "graphMode": "none",
+            "colorMode": "value"
+          }
+        },
+        {
+          "id": 35,
+          "title": "Tráfico N-S/E-W y umbral de anomalía",
+          "type": "timeseries",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 51
+          },
+          "datasource": "Prometheus",
+          "targets": [
+            {
+              "expr": "module_c:ew_requests_rps:5m",
+              "legendFormat": "E-W actual",
+              "refId": "A"
+            },
+            {
+              "expr": "module_c:ew_requests_baseline_1h",
+              "legendFormat": "E-W baseline 1h",
+              "refId": "B"
+            },
+            {
+              "expr": "module_c:ew_requests_baseline_1h + (3 * module_c:ew_requests_sigma_1h)",
+              "legendFormat": "E-W umbral baseline+3σ",
+              "refId": "C"
+            },
+            {
+              "expr": "module_c:ns_requests_rps:5m",
+              "legendFormat": "N-S actual",
+              "refId": "D"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "reqps"
+            }
+          }
+        },
+        {
+          "id": 36,
+          "title": "Eventos de seguridad runtime (Falco)",
+          "type": "timeseries",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 51
+          },
+          "datasource": "Prometheus",
+          "targets": [
+            {
+              "expr": "sum(rate(falco_events_total[5m]))",
+              "legendFormat": "Falco eventos totales",
+              "refId": "A"
+            },
+            {
+              "expr": "sum(rate(falco_events_total{priority=~\"Critical|Error\"}[5m]))",
+              "legendFormat": "Falco high severity",
+              "refId": "B"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          }
+        },
+        {
+          "id": 37,
+          "title": "Tabla de alertas de seguridad",
+          "type": "table",
+          "gridPos": {
+            "h": 9,
+            "w": 24,
+            "x": 0,
+            "y": 59
+          },
+          "datasource": "Prometheus",
+          "targets": [
+            {
+              "expr": "ALERTS{alertstate=~\"pending|firing\", category=\"security\"}",
+              "format": "table",
+              "instant": true,
+              "legendFormat": "{{alertname}}",
+              "refId": "A"
+            }
+          ],
+          "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true
+                },
+                "renameByName": {
+                  "alertname": "alerta",
+                  "alertstate": "estado",
+                  "severity": "severidad",
+                  "signal": "señal",
+                  "service": "servicio",
+                  "Value": "valor"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "collapsed": false,
+          "gridPos": {
+            "h": 1,
+            "w": 24,
+            "x": 0,
+            "y": 68
+          },
+          "id": 400,
+          "panels": [],
+          "title": "Módulo D — Chaos Engineering",
+          "type": "row"
+        },
+        {
+          "id": 41,
+          "title": "Estado de experimentos de caos (pending/firing)",
+          "type": "table",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 69
+          },
+          "datasource": "Prometheus",
+          "targets": [
+            {
+              "expr": "ALERTS{alertname=~\"ChaosLatencyDetected|HighErrorRate5xx|AIOpsCorrelatedAnomaly\", alertstate=~\"pending|firing\"}",
+              "format": "table",
+              "instant": true,
+              "refId": "A"
+            }
+          ],
+          "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": 42,
+          "title": "Impacto de latencia durante caos (p99 vs baseline)",
+          "type": "timeseries",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 69
+          },
+          "datasource": "Prometheus",
+          "targets": [
+            {
+              "expr": "service_b:latency_p99:5m",
+              "legendFormat": "p99 actual (service-b)",
+              "refId": "A"
+            },
+            {
+              "expr": "avg_over_time(service_b:latency_p99:5m[1h])",
+              "legendFormat": "baseline 1h",
+              "refId": "B"
+            },
+            {
+              "expr": "vector(0.25)",
+              "legendFormat": "SLO (250ms)",
+              "refId": "C"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s"
+            }
+          }
+        },
+        {
+          "id": 43,
+          "title": "MTTD - tiempo de detección (proxy por estado de alerta)",
+          "type": "timeseries",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 77
+          },
+          "datasource": "Prometheus",
+          "targets": [
+            {
+              "expr": "sum by (alertname, alertstate) (ALERTS{alertname=~\"ChaosLatencyDetected|HighErrorRate5xx|AIOpsCorrelatedAnomaly\", alertstate=~\"pending|firing\"})",
+              "legendFormat": "{{alertname}} — {{alertstate}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            }
+          }
+        },
+        {
+          "id": 44,
+          "title": "Tabla de alertas de caos activas",
+          "type": "table",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 77
+          },
+          "datasource": "Prometheus",
+          "targets": [
+            {
+              "expr": "ALERTS{alertname=~\"ChaosLatencyDetected|HighErrorRate5xx|AIOpsCorrelatedAnomaly\", alertstate=\"firing\"}",
+              "format": "table",
+              "instant": true,
+              "refId": "A"
+            }
+          ],
+          "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "Time": true
+                },
+                "renameByName": {
+                  "alertname": "alerta",
+                  "alertstate": "estado",
+                  "severity": "severidad",
+                  "experiment": "experimento",
+                  "service": "servicio",
+                  "Value": "valor"
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "refresh": "30s",
+      "schemaVersion": 39,
+      "style": "dark",
+      "tags": [
+        "otel",
+        "sre",
+        "lab",
+        "aiops",
+        "security",
+        "chaos"
+      ],
+      "templating": {
+        "list": [
+          {
+            "name": "service",
+            "type": "query",
+            "datasource": "Prometheus",
+            "query": "label_values({__name__=~\"otelcol_service_a_http_requests_total|otelcol_service_b_http_requests_total|otelcol_data_requests_total\"}, exported_job)",
+            "multi": true,
+            "includeAll": true,
+            "current": {
+              "text": "All",
+              "value": "$__all"
+            }
+          },
+          {
+            "name": "interval",
+            "type": "interval",
+            "query": "1m,5m,10m,30m,1h",
+            "current": {
+              "selected": false,
+              "text": "5m",
+              "value": "5m"
+            },
+            "auto": false,
+            "refresh": 2,
+            "label": "Intervalo"
+          }
+        ]
+      },
+      "time": {
+        "from": "now-1h",
+        "to": "now"
+      },
+      "timepicker": {},
+      "timezone": "browser",
+      "title": "OTel Lab — Pipeline de Observabilidad End-to-End",
+      "uid": "otel-lab-main",
+      "version": 2,
+      "weekStart": ""
+    }

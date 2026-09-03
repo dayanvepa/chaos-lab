@@ -1,0 +1,180 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alertmanager-sink
+  namespace: chaos-lab
+  labels:
+    app: alertmanager-sink
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: alertmanager-sink
+  template:
+    metadata:
+      labels:
+        app: alertmanager-sink
+        chaos.exclude: "true"
+    spec:
+      containers:
+        - name: alertmanager-sink
+          image: mendhak/http-https-echo:31
+          ports:
+            - containerPort: 8080
+          env:
+            - name: HTTP_PORT
+              value: "8080"
+            - name: LOG_WITHOUT_NEWLINE
+              value: "false"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alertmanager-sink-svc
+  namespace: chaos-lab
+spec:
+  selector:
+    app: alertmanager-sink
+  ports:
+    - port: 8080
+      targetPort: 8080
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alertmanager
+  namespace: chaos-lab
+  labels:
+    app: alertmanager
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: alertmanager
+  template:
+    metadata:
+      labels:
+        app: alertmanager
+        chaos.exclude: "true"
+    spec:
+      containers:
+        - name: alertmanager
+          image: prom/alertmanager:v0.27.0
+          args:
+            - "--config.file=/etc/alertmanager/alertmanager.yaml"
+            - "--storage.path=/alertmanager"
+            - "--web.external-url=http://alertmanager-svc:9093"
+          ports:
+            - containerPort: 9093
+          volumeMounts:
+            - name: alertmanager-config
+              mountPath: /etc/alertmanager
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      volumes:
+        - name: alertmanager-config
+          configMap:
+            name: alertmanager-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alertmanager-svc
+  namespace: chaos-lab
+spec:
+  selector:
+    app: alertmanager
+  ports:
+    - port: 9093
+      targetPort: 9093
+  type: ClusterIP
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+  namespace: chaos-lab
+  labels:
+    app: grafana
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: grafana
+  template:
+    metadata:
+      labels:
+        app: grafana
+        chaos.exclude: "true"
+    spec:
+      containers:
+        - name: grafana
+          image: grafana/grafana:11.1.4
+          ports:
+            - containerPort: 3000
+          env:
+            - name: GF_SECURITY_ADMIN_USER
+              value: admin
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              value: admin123
+            - name: GF_AUTH_ANONYMOUS_ENABLED
+              value: "true"
+            - name: GF_AUTH_ANONYMOUS_ORG_ROLE
+              value: Viewer
+          volumeMounts:
+            - name: grafana-provisioning
+              mountPath: /etc/grafana/provisioning/datasources/datasources.yaml
+              subPath: datasources.yaml
+            - name: grafana-provisioning
+              mountPath: /etc/grafana/provisioning/dashboards/dashboards.yaml
+              subPath: dashboards.yaml
+            - name: grafana-dashboard-aiops
+              mountPath: /var/lib/grafana/dashboards/aiops-anomaly-dashboard.json
+              subPath: aiops-anomaly-dashboard.json
+            - name: grafana-dashboard-security
+              mountPath: /var/lib/grafana/dashboards/security-golden-signals-dashboard.json
+              subPath: security-golden-signals-dashboard.json
+            - name: grafana-dashboard-otel-lab-local
+              mountPath: /var/lib/grafana/dashboards/otel-lab-dashboard.json
+              subPath: otel-lab-dashboard.json
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 768Mi
+      volumes:
+        - name: grafana-provisioning
+          configMap:
+            name: grafana-provisioning
+        - name: grafana-dashboard-aiops
+          configMap:
+            name: grafana-dashboard-aiops
+        - name: grafana-dashboard-security
+          configMap:
+            name: grafana-dashboard-security
+        - name: grafana-dashboard-otel-lab-local
+          configMap:
+            name: grafana-dashboard-otel-lab-local
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana-svc
+  namespace: chaos-lab
+spec:
+  selector:
+    app: grafana
+  ports:
+    - port: 3000
+      targetPort: 3000
+  type: ClusterIP
